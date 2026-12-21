@@ -4,8 +4,6 @@
 #include <KDBusService>
 #include <KStatusNotifierItem>
 
-#include <cmath>
-
 #include <QtCore/QDir>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -39,46 +37,19 @@ QString toQString(rust::Str s)
 }
 
 // ---- drawing --------------------------------------------------------------
-// Geometry in unit coordinates (0..1 of the icon size): the penguin-mouse
-// of the logo reduced to an outline: egg body, flippers, feet and the
-// wheel-crest on the head. The belly (lower part) holds the number.
-
+// Rounded shoulders leave room for the battery reading at panel sizes.
 QPainterPath bodyPath(qreal s)
 {
-    auto p = [s](qreal x, qreal y) { return QPointF(x * s, y * s); };
-    QPainterPath b;
-    b.moveTo(p(0.5, 0.05));
-    b.cubicTo(p(0.76, 0.05), p(0.91, 0.40), p(0.91, 0.63));
-    b.cubicTo(p(0.91, 0.85), p(0.75, 0.93), p(0.5, 0.93));
-    b.cubicTo(p(0.25, 0.93), p(0.09, 0.85), p(0.09, 0.63));
-    b.cubicTo(p(0.09, 0.40), p(0.24, 0.05), p(0.5, 0.05));
-    b.closeSubpath();
-    return b;
-}
-
-QPainterPath flippersPath(qreal s)
-{
-    auto p = [s](qreal x, qreal y) { return QPointF(x * s, y * s); };
-    QPainterPath f;
-    // Left flipper: a small wing sticking out of the body's side.
-    f.moveTo(p(0.12, 0.50));
-    f.cubicTo(p(0.04, 0.56), p(-0.005, 0.68), p(0.02, 0.72));
-    f.cubicTo(p(0.045, 0.75), p(0.09, 0.71), p(0.10, 0.68));
-    f.closeSubpath();
-    // Right flipper (mirrored).
-    f.moveTo(p(0.88, 0.50));
-    f.cubicTo(p(0.96, 0.56), p(1.005, 0.68), p(0.98, 0.72));
-    f.cubicTo(p(0.955, 0.75), p(0.91, 0.71), p(0.90, 0.68));
-    f.closeSubpath();
-    return f;
-}
-
-QPainterPath feetPath(qreal s)
-{
-    QPainterPath f;
-    f.addEllipse(QPointF(0.35 * s, 0.945 * s), 0.10 * s, 0.045 * s);
-    f.addEllipse(QPointF(0.65 * s, 0.945 * s), 0.10 * s, 0.045 * s);
-    return f;
+    QPainterPath body;
+    body.moveTo(0.5 * s, 0.045 * s);
+    body.cubicTo(0.83 * s, 0.045 * s, 0.95 * s, 0.23 * s, 0.95 * s, 0.49 * s);
+    body.lineTo(0.95 * s, 0.62 * s);
+    body.cubicTo(0.95 * s, 0.86 * s, 0.79 * s, 0.955 * s, 0.5 * s, 0.955 * s);
+    body.cubicTo(0.21 * s, 0.955 * s, 0.05 * s, 0.86 * s, 0.05 * s, 0.62 * s);
+    body.lineTo(0.05 * s, 0.49 * s);
+    body.cubicTo(0.05 * s, 0.23 * s, 0.17 * s, 0.045 * s, 0.5 * s, 0.045 * s);
+    body.closeSubpath();
+    return body;
 }
 
 QPainterPath boltPath(qreal s)
@@ -104,37 +75,6 @@ QFont numberFont(qreal pixelSize)
     f.setPixelSize(qMax(1, qRound(pixelSize)));
     f.setHintingPreference(QFont::PreferNoHinting);
     return f;
-}
-
-// The belly text as a path, laid out at a large reference size: the number
-// and a smaller "%" sharing its baseline. `digitHeight` receives the height
-// of a digit (used to scale every text to the same visual size).
-QPainterPath textPath(const QString &text, qreal *digitHeight)
-{
-    const qreal ref = 100.0;
-    const QFont big = numberFont(ref);
-    const QFont small = numberFont(ref * 0.62);
-    QPainterPath zero;
-    zero.addText(0, 0, big, QStringLiteral("0"));
-    *digitHeight = zero.boundingRect().height();
-
-    QPainterPath path;
-    QString main = text;
-    QString pct;
-    if (main.endsWith(QLatin1Char('%'))) {
-        main.chop(1);
-        pct = QStringLiteral("%");
-    }
-    path.addText(0, 0, big, main);
-    if (!pct.isEmpty()) {
-        const qreal x = path.isEmpty() ? 0 : path.boundingRect().right() + ref * 0.04;
-        QPainterPath p;
-        p.addText(0, 0, small, pct);
-        // Raise the % a little so its top lines up with the digits' top.
-        const qreal dy = -(*digitHeight) + p.boundingRect().height();
-        path.addPath(p.translated(x - p.boundingRect().left(), dy));
-    }
-    return path;
 }
 
 bool isDark(const QColor &c)
@@ -176,7 +116,6 @@ QImage paintGlyph(int size, const TrayGlyph &glyph, const QColor &fg)
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
 
-    // Thin outline; never below one device pixel.
     // Thin outline: exactly one pixel on panel sizes, thicker when large.
     const qreal stroke = s <= 24 ? 1.0 : s / 19.0;
     const QPainterPath body = bodyPath(s);
@@ -185,8 +124,6 @@ QImage paintGlyph(int size, const TrayGlyph &glyph, const QColor &fg)
     p.drawPath(body);
     p.setPen(Qt::NoPen);
     p.setBrush(fg);
-    p.drawPath(flippersPath(s));
-    p.drawPath(feetPath(s));
 
     // Head: the wheel crest, or a lightning bolt while charging.
     if (glyph.charging) {
@@ -216,44 +153,19 @@ QImage paintGlyph(int size, const TrayGlyph &glyph, const QColor &fg)
         p.drawRoundedRect(QRectF(0.5 * s - w / 2, 0.13 * s, w, 0.15 * s), w / 2, w / 2);
     }
 
-    QString text = glyph.text;
-    // At panel sizes the "%" is a smudge and takes the digits' width.
-    if (size <= 24 && text.endsWith(QLatin1Char('%')))
-        text.chop(1);
-    if (!text.isEmpty()) {
-        qreal digitH = 1;
-        QPainterPath t = textPath(text, &digitH);
-        const QRectF tb = t.boundingRect();
-        // The belly: wide and as tall as possible below the head. Small
-        // icons let the number run over the outline (cut free below) so it
-        // stays readable; big ones keep it inside the body.
-        const qreal k = qBound(0.0, (s - 24.0) / (64.0 - 24.0), 1.0);
-        auto mix = [k](qreal small, qreal big) { return small + (big - small) * k; };
-        const QRectF belly(mix(0.03, 0.135) * s, mix(0.33, 0.38) * s, mix(0.94, 0.73) * s,
-                           mix(0.52, 0.44) * s);
-        qreal scale = belly.height() / digitH;
-        if (tb.width() * scale > belly.width())
-            scale = belly.width() / tb.width();
-        // Snap the digit height to whole pixels for crisper small sizes.
-        const qreal snapped = std::floor(digitH * scale);
-        if (snapped >= 4 && snapped < digitH * scale)
-            scale = snapped / digitH;
+    if (!glyph.text.isEmpty()) {
+        QPainterPath text;
+        const QFont font = numberFont(100);
+        text.addText(0, 0, font, glyph.text);
+        const QRectF ink = text.boundingRect();
+        // Use a digit as the height reference so the disconnected dash stays thin.
+        const qreal height = QFontMetricsF(font).capHeight();
+        const qreal scale = qMin(0.44 * s / height, 0.69 * s / ink.width());
         QTransform m;
-        const qreal cx = belly.center().x() - (tb.left() + tb.width() / 2) * scale;
-        // Digits sit on the belly's vertical centre (the baseline is y=0).
-        const qreal cy = belly.center().y() + digitH * scale / 2;
-        m.translate(qRound(cx * 2) / 2.0, qRound(cy));
+        m.translate(0.5 * s, 0.575 * s);
         m.scale(scale, scale);
-        const QPainterPath placed = m.map(t);
-        // Cut the outline free around the digits.
-        p.save();
-        p.setOpacity(1.0);
-        p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
-        p.setPen(QPen(Qt::black, qMax(1.0, s / 24.0) * 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::black);
-        p.drawPath(placed);
-        p.restore();
-        p.setPen(Qt::NoPen);
+        m.translate(-ink.center().x(), -ink.center().y());
+        const QPainterPath placed = m.map(text);
         p.setBrush(levelColor(glyph.level, fg));
         p.drawPath(placed);
     }
@@ -268,8 +180,7 @@ QImage TuxTray::paint(int size, const TrayGlyph &glyph, const QColor &fg)
     // The panel colour is not known for sure (Breeze Twilight pairs light
     // application colours with a dark panel, and Plasma does not recolour
     // pixmap icons), so the glyph gets a halo of the opposite luminance:
-    // invisible on a matching panel, an outline on a mismatched one. It also
-    // fills the gaps cut around the digits and the bolt.
+    // invisible on a matching panel, an outline on a mismatched one.
     const QImage glyphImg = paintGlyph(size, glyph, fg);
     QImage tinted = glyphImg;
     {

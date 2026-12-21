@@ -113,17 +113,19 @@ pub fn grid_cell(n: usize) -> (usize, bool) {
     ((n - 1) / 2, n % 2 == 0)
 }
 
-const GRID_X: [f64; 4] = [24.0, 33.0, 44.0, 53.0];
-const GRID_W: f64 = 8.0;
-const GRID_TOP: (f64, f64) = (63.0, 74.0);
-const GRID_BOTTOM: (f64, f64) = (75.0, 86.0);
+const GRID_X: [f64; 4] = [25.0, 33.5, 44.0, 52.5];
+const GRID_W: f64 = 7.7;
+const GRID_TOP: (f64, f64) = (66.0, 73.5);
+const GRID_BOTTOM: (f64, f64) = (74.3, 81.0);
 const GRID_BADGES: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
 /// Rectangle of side-grid key `n`.
 pub fn grid_rect(n: usize) -> Shape {
     let (col, top) = grid_cell(n);
     let (y0, y1) = if top { GRID_TOP } else { GRID_BOTTOM };
-    let x0 = GRID_X[col];
+    let x0 = GRID_X[col] + if top { 0.0 } else { 1.4 };
+    let offset = col as f64 * 0.55;
+    let (y0, y1) = (y0 + offset, y1 + offset);
     Shape::Rect(x0, y0, x0 + GRID_W, y1, 1.6)
 }
 
@@ -136,14 +138,17 @@ pub fn hotspots() -> Vec<Hotspot> {
             Top,
             "L",
             Shape::Poly(vec![
-                (29.0, 7.0),
-                (50.6, 6.0),
-                (50.6, 61.0),
-                (46.0, 63.0),
-                (42.0, 68.0),
-                (24.0, 68.0),
-                (22.0, 40.0),
-                (25.0, 15.0),
+                (23.0, 69.0),
+                (24.0, 54.0),
+                (27.0, 31.0),
+                (30.0, 15.0),
+                (32.0, 8.0),
+                (34.0, 5.6),
+                (39.0, 5.0),
+                (50.6, 5.0),
+                (50.6, 63.0),
+                (45.0, 69.0),
+                (43.0, 69.6),
             ]),
         ),
         hs(
@@ -151,18 +156,51 @@ pub fn hotspots() -> Vec<Hotspot> {
             Top,
             "R",
             Shape::Poly(vec![
-                (62.7, 6.0),
-                (80.0, 6.0),
-                (84.0, 20.0),
-                (86.0, 45.0),
-                (85.0, 71.0),
-                (66.0, 71.0),
-                (62.7, 61.0),
+                (62.7, 5.5),
+                (73.0, 7.0),
+                (78.0, 8.3),
+                (80.0, 10.0),
+                (82.0, 16.0),
+                (84.0, 29.0),
+                (85.0, 45.0),
+                (85.0, 60.0),
+                (83.0, 78.0),
+                (66.0, 74.0),
+                (64.5, 72.0),
+                (62.7, 65.0),
             ]),
         ),
         hs(2, Top, "W", Shape::Rect(53.6, 9.6, 59.7, 28.0, 3.0)),
-        hs(3, Side, "B", Shape::Rect(41.0, 46.0, 62.0, 59.0, 3.0)),
-        hs(4, Side, "F", Shape::Rect(23.0, 46.0, 40.0, 59.0, 3.0)),
+        hs(
+            3,
+            Side,
+            "B",
+            Shape::Poly(vec![
+                (40.0, 59.0),
+                (44.0, 59.0),
+                (45.5, 57.0),
+                (56.0, 57.5),
+                (60.0, 59.5),
+                (56.0, 64.5),
+                (54.0, 65.0),
+                (41.0, 64.0),
+            ]),
+        ),
+        hs(
+            4,
+            Side,
+            "F",
+            Shape::Poly(vec![
+                (22.0, 58.5),
+                (24.0, 57.0),
+                (34.0, 57.0),
+                (36.0, 59.0),
+                (39.0, 59.0),
+                (39.8, 64.0),
+                (27.0, 63.5),
+                (24.5, 62.0),
+            ]),
+        ),
         hs(5, Top, "+", Shape::Rect(52.8, 31.7, 60.1, 42.8, 1.4)),
         hs(6, Top, "−", Shape::Rect(52.8, 44.0, 60.1, 55.7, 1.4)),
         Hotspot {
@@ -189,41 +227,6 @@ pub fn hit(view: View, p: (f64, f64)) -> Option<usize> {
 // ---------------------------------------------------------------------------
 // Outlines and decorations
 // ---------------------------------------------------------------------------
-
-const TOP_OUTLINE: &[(f64, f64)] = &[
-    (29.0, 7.0),
-    (55.0, 3.0),
-    (81.0, 7.0),
-    (85.0, 25.0),
-    (86.0, 45.0),
-    (92.0, 62.0),
-    (92.0, 84.0),
-    (86.0, 100.0),
-    (78.0, 122.0),
-    (60.0, 136.0),
-    (48.0, 136.0),
-    (36.0, 128.0),
-    (31.0, 118.0),
-    (20.0, 108.0),
-    (12.0, 96.0),
-    (9.0, 80.0),
-    (9.0, 60.0),
-    (12.0, 52.0),
-    (20.0, 48.0),
-    (23.0, 40.0),
-    (24.0, 20.0),
-];
-
-const SIDE_ARC: &[(f64, f64)] = &[
-    (4.0, 58.0),
-    (20.0, 40.0),
-    (50.0, 30.0),
-    (75.0, 32.0),
-    (92.0, 48.0),
-    (97.0, 75.0),
-    (93.0, 105.0),
-    (85.0, 128.0),
-];
 
 fn f(v: f64) -> String {
     let s = format!("{v:.2}");
@@ -257,147 +260,57 @@ fn rounded_rect(x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> String {
     )
 }
 
-/// Cubic segments of a Catmull-Rom spline through `pts` (closed or open).
-fn spline_segments(pts: &[(f64, f64)], closed: bool) -> String {
-    let n = pts.len();
-    let at = |i: isize| -> (f64, f64) {
-        if closed {
-            pts[i.rem_euclid(n as isize) as usize]
-        } else {
-            pts[i.clamp(0, n as isize - 1) as usize]
-        }
-    };
-    let segs = if closed { n } else { n - 1 };
-    let mut s = String::new();
-    for i in 0..segs as isize {
-        let (p0, p1, p2, p3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
-        let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
-        let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
-        s.push_str(&format!(
-            " C {} {} {} {} {} {}",
-            f(c1.0),
-            f(c1.1),
-            f(c2.0),
-            f(c2.1),
-            f(p2.0),
-            f(p2.1)
-        ));
-    }
-    s
-}
-
-fn smooth_closed(pts: &[(f64, f64)]) -> String {
-    format!(
-        "M {} {}{} Z",
-        f(pts[0].0),
-        f(pts[0].1),
-        spline_segments(pts, true)
-    )
-}
-
+// Paths follow the photographed silhouettes, with the side profile
+// centered vertically in the same design box as the top view.
 fn top_outline() -> String {
-    smooth_closed(TOP_OUTLINE)
+    "M 34 5.6 Q 44 3.5 63 5.5 Q 79 7 80 10 Q 85 16 87 38 C 95 40 92 52 92 60 C 102 82 94 92 82 108 C 74 128 61 135 54 135 Q 40 135 28 120 L 6 93 Q 2 89 3 80 Q 4 60 8 56 L 16 50 L 19 33 Q 20 29 24 29 L 28 12 Q 30 6 34 5.6 Z".into()
 }
 
 fn side_outline() -> String {
-    // Smooth back/top arc, flat base, rounded nose back to the start.
-    format!(
-        "M {} {}{} L 12 128 C 7 122 5 110 5 100 C 4.5 84 3.5 70 4 58 Z",
-        f(SIDE_ARC[0].0),
-        f(SIDE_ARC[0].1),
-        spline_segments(SIDE_ARC, false)
-    )
+    "M 3 57 Q 4 51 13 46 C 24 38 41 35 54 36 C 72 36 91 52 96 69 C 101 84 87 89 62 103 Q 59 105 54 104 L 33 98 Q 29 97 28 93 L 25 80 C 22 71 3 68 3 57 Z".into()
 }
 
-/// The wheel seen from the side: only a thin slice of it rises above the
-/// front of the body's top edge. Returns (filled slice, its outer edge as
-/// an open arc for the DPI-coloured ring).
-fn wheel_peek() -> (String, String) {
-    // Point on the side outline (first SIDE_ARC segment, just past (20, 40))
-    // and the outline's direction there; `n` points out of the body.
-    let p = (21.17, 39.27);
-    let len = (46.0f64).hypot(-28.0);
-    let t = (46.0 / len, -28.0 / len);
-    let n = (t.1, -t.0);
-    // Wheel radius, how far it rises above the outline and how deep the
-    // slice's base sits inside the body (so its ends never float).
-    let (r, rise, sink): (f64, f64, f64) = (9.0, 2.0, 0.7);
-    let half = (r * r - (r - rise - sink).powi(2)).sqrt();
-    let e1 = (p.0 - t.0 * half - n.0 * sink, p.1 - t.1 * half - n.1 * sink);
-    let e2 = (p.0 + t.0 * half - n.0 * sink, p.1 + t.1 * half - n.1 * sink);
-    let arc = format!(
-        "M {} {} A {r} {r} 0 0 1 {} {}",
-        f(e1.0),
-        f(e1.1),
-        f(e2.0),
-        f(e2.1)
-    );
-    (format!("{arc} Z"), arc)
-}
+// Stylized dragon silhouette in local coordinates for both illuminated badges.
+const DRAGON: &str = "M 1 8 L 5 7 L 7 5 L 10 5 L 12 2 L 12 5 L 15 1 L 14 6 L 11 9 L 12 7 L 8 8 L 7 11 L 5 9 L 3 10 Z M 6 14 Q 14 13 13 8 L 16 5 L 15 9 Q 19 7 15 1 Q 23 1 24 10 L 21 8 L 21 11 L 18 9 Q 17 14 6 14 Z";
 
-/// Decorative (non-interactive) parts. `kind` selects the colour in QML.
 fn decorations() -> Vec<(View, &'static str, String)> {
     use View::*;
     let mut d = vec![
-        // Top view.
-        (
-            Top,
-            "ridge",
-            smooth_closed(&[
-                (23.4, 30.0),
-                (22.6, 42.0),
-                (19.0, 50.0),
-                (14.0, 56.0),
-                (13.0, 70.0),
-                (14.5, 86.0),
-                (18.5, 84.0),
-                (19.5, 68.0),
-                (21.5, 54.0),
-                (24.6, 42.0),
-                (25.0, 31.0),
-            ]),
-        ),
-        (Top, "channel", rounded_rect(50.6, 6.0, 62.7, 61.0, 2.0)),
-        (Top, "ring", rounded_rect(52.4, 8.4, 60.9, 29.2, 3.6)),
-        (
-            Top,
-            "seam",
-            "M 24 68 L 42 68 L 46 63 L 50.6 61 L 62.7 61 L 66 71 L 85 71".into(),
-        ),
-        (
-            Top,
-            "emblem",
-            // Neutral stylised shield with two wings (not the vendor logo).
-            "M 54 98 L 59.5 100.5 L 58.8 107.5 Q 57.6 112.6 54 115 Q 50.4 112.6 49.2 107.5 \
-             L 48.5 100.5 Z M 47.6 102 L 44 103.5 L 45.2 106.5 L 48.2 106 Z \
-             M 60.4 102 L 64 103.5 L 62.8 106.5 L 59.8 106 Z"
-                .into(),
-        ),
-        // Side view.
-        (Side, "wheel", wheel_peek().0),
-        (Side, "ring", wheel_peek().1),
-        (
-            Side,
-            "seam",
-            "M 6 56 C 14 46 26 40 38 37 C 52 34 64 34 74 36".into(),
-        ),
-        (Side, "bezel", rounded_rect(21.0, 43.0, 65.0, 89.0, 6.0)),
-        (
-            Side,
-            "rest",
-            smooth_closed(&[(22.0, 92.0), (62.0, 90.0), (70.0, 112.0), (30.0, 118.0)]),
-        ),
-        (
-            Side,
-            "glow",
-            poly_path(&[(60.0, 126.2), (85.2, 105.6), (86.2, 106.8), (61.0, 127.4)]),
-        ),
-        (
-            Side,
-            "gloss",
-            "M 43.5 48.5 L 59.5 48.5".into(), // highlight on the glossy Back button
-        ),
+        (Top,"rest","M 16 50 Q 8 83 19 90 L 28 120 L 6 93 Q 2 89 3 80 Q 4 60 8 56 Z".into()),
+        (Top,"ridge","M 87 38 Q 88 67 82 108 C 94 92 102 82 92 60 C 92 52 95 40 87 38 Z".into()),
+        (Top,"ridge","M 33 6 Q 26 22 22 80 L 18 89 Q 10 81 16 50 L 19 33 Q 20 29 24 29 L 28 12 Z".into()),
+        (Top,"cap","M 20 32 L 24 31 L 22 43 L 18 43 Z M 18 44 L 22 45 L 21 51 L 17 50 Z M 16 53 L 20 52 L 19 57 L 15 58 Z M 15 59 L 19 58 L 18 70 L 14 68 Z M 14 70 L 18 72 L 17 77 L 13 75 Z".into()),
+        (Top,"channel","M 50.6 5 L 62.7 5.5 V 65 L 50.6 63 Z".into()),
+        (Top,"bezel",rounded_rect(51.7,9.0,61.6,57.5,2.0)),
+        (Top,"wheel",rounded_rect(53.6,9.6,59.7,28.0,3.0)),
+        (Top,"ring","M 52.9 12 V 26 M 60.4 12 V 26".into()),
+        (Top,"emblem",DRAGON.into()),
+        (Side,"ridge","M 3 57 C 24 52 46 50 61 52 Q 68 53 69 60 L 88 88 L 62 103 Q 59 105 54 104 L 33 98 Q 29 97 28 93 L 25 80 C 22 71 3 68 3 57 Z".into()),
+        (Side,"rest","M 25 79 Q 29 84 59 85 Q 76 85 81 91 L 60 102 Q 58 103 54 102 L 33 96 Q 30 95 29 92 Z".into()),
+        (Side,"seam","M 3 57 C 24 52 46 50 61 52 Q 68 53 69 60 L 88 88 M 57 51 L 59 45 Q 54 40 29 44 L 11 48".into()),
+        (Side,"wheel","M 14 47 Q 19 36 31 43 Z".into()),
+        (Side,"ring","M 17 43 Q 22 38 30 43 M 15 46 Q 19 42 26 44".into()),
+        (Side,"cap","M 32 43 L 35 41 L 42 40 L 42 42 Z M 43 42 L 44 40 L 52 40 L 51 42 Z".into()),
+        (Side,"bezel","M 21 59 Q 20 55 26 55 L 56 55.5 Q 66 56 61 62 L 58 66 L 62 68 L 64 81 Q 64 85 58 84 L 30 83 Q 26 83 25 79 Z".into()),
+        (Side,"glow","M 61 103 Q 72 98 85 89 Q 75 97 61 104 Z".into()),
+        (Side,"emblem",DRAGON.into()),
     ];
+    // Reuse the hit paths for the molded button faces.
+    for h in hotspots()
+        .into_iter()
+        .filter(|h| !h.detached && h.slot != 2)
+    {
+        d.push((
+            h.view,
+            if h.slot < 2 { "panel" } else { "cap" },
+            h.shape.svg(),
+        ));
+    }
+    d.push((
+        Side,
+        "gloss",
+        "M 46 58.5 L 55 59 L 58 60 M 25 58.5 H 34".into(),
+    ));
     // Wheel tread chevrons (top view).
     let mut y = 12.0;
     while y < 26.5 {
@@ -416,7 +329,7 @@ fn decorations() -> Vec<(View, &'static str, String)> {
     // Texture dots on the Forward button (side view).
     for row in 0..3 {
         for col in 0..5 {
-            let (cx, cy) = (26.0 + col as f64 * 2.8, 49.5 + row as f64 * 3.0);
+            let (cx, cy) = (26.0 + col as f64 * 2.4, 59.8 + row as f64 * 1.35);
             d.push((
                 Side,
                 "texture",
@@ -558,8 +471,8 @@ mod tests {
         assert_eq!(hit(View::Side, (57.0, 68.0)), Some(grid_slot(8)));
         assert_eq!(hit(View::Side, (57.0, 80.0)), Some(grid_slot(7)));
         // Thumb buttons: Forward (4) in front of Back (3).
-        assert_eq!(hit(View::Side, (30.0, 52.0)), Some(4));
-        assert_eq!(hit(View::Side, (55.0, 52.0)), Some(3));
+        assert_eq!(hit(View::Side, (30.0, 61.0)), Some(4));
+        assert_eq!(hit(View::Side, (55.0, 61.0)), Some(3));
     }
 
     #[test]

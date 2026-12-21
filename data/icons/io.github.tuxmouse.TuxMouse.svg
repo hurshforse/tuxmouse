@@ -3,6 +3,16 @@
      Vector rendition of the design in docs/branding/logo-source.webp. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
+    <radialGradient id="eye">
+      <stop offset="0" stop-color="#8cfaff"/>
+      <stop offset="0.5" stop-color="#00baff"/>
+      <stop offset="0.83" stop-color="#007aff"/>
+      <stop offset="1" stop-color="#004bde"/>
+    </radialGradient>
+    <radialGradient id="blueHalo">
+      <stop offset="0.45" stop-color="#008cff" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#00baff" stop-opacity="0"/>
+    </radialGradient>
     <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
       <feGaussianBlur in="SourceGraphic" stdDeviation="1.6" result="b"/>
       <feMerge>
@@ -31,10 +41,17 @@
   <g fill="#fff200" filter="url(#glow)">
     <rect x="61.4" y="7.5" width="2.2" height="9" rx="1.1"/>
     <rect x="56.5" y="16" width="12" height="25" rx="6"/>
-    <ellipse cx="50.5" cy="53.5" rx="4.2" ry="4.6"/>
-    <ellipse cx="74.5" cy="53.5" rx="4.2" ry="4.6"/>
     <path d="M55.5 59 Q 62.5 56.6 69.5 59 Q 64.8 67 62.5 67 Q 60.2 67 55.5 59 Z"/>
     <ellipse cx="44" cy="115" rx="7" ry="3.8"/>
     <ellipse cx="81" cy="115" rx="7" ry="3.8"/>
+  </g>
+  <!-- Gradient halos also work in icon renderers without SVG blur. -->
+  <g fill="url(#blueHalo)">
+    <circle cx="50.5" cy="53.5" r="8.5"/>
+    <circle cx="74.5" cy="53.5" r="8.5"/>
+  </g>
+  <g fill="url(#eye)">
+    <ellipse cx="50.5" cy="53.5" rx="4.6" ry="5"/>
+    <ellipse cx="74.5" cy="53.5" rx="4.6" ry="5"/>
   </g>
 </svg>

@@ -1,4 +1,4 @@
-//! What the system-tray icon shows: the text inside the penguin's belly,
+//! What the system-tray icon shows: the text inside the mouse,
 //! its colour class, the context menu's info line and the tooltip. Pure
 //! logic; `cpp/tray.cpp` only paints and publishes what this computes.
 
@@ -33,7 +33,7 @@ pub enum Dim {
 /// called (and the icon only re-rendered) when something visible changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayView {
-    /// Drawn inside the belly: "87%", "zZ", "–" or "" (no reading yet).
+    /// Drawn inside the mouse: "87", "zZ", "–" or "" (no reading yet).
     pub icon_text: String,
     pub level: Level,
     pub charging: bool,
@@ -71,9 +71,9 @@ impl TrayInput {
     }
 }
 
-/// "87%" — the text in the icon (no space: it has to fit).
+/// The compact numeric text shown in the icon.
 pub fn battery_icon_text(percent: u8) -> String {
-    format!("{}%", percent.min(100))
+    percent.min(100).to_string()
 }
 
 /// "87 %" — the text in menus and tooltips.
@@ -236,10 +236,10 @@ mod tests {
 
     #[test]
     fn battery_text_formatting() {
-        assert_eq!(battery_icon_text(87), "87%");
-        assert_eq!(battery_icon_text(100), "100%");
-        assert_eq!(battery_icon_text(0), "0%");
-        assert_eq!(battery_icon_text(250), "100%");
+        assert_eq!(battery_icon_text(87), "87");
+        assert_eq!(battery_icon_text(100), "100");
+        assert_eq!(battery_icon_text(0), "0");
+        assert_eq!(battery_icon_text(250), "100");
         assert_eq!(battery_text(32), "32 %");
     }
 
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn connected_view() {
         let v = view(&connected(Some(32)));
-        assert_eq!(v.icon_text, "32%");
+        assert_eq!(v.icon_text, "32");
         assert_eq!(v.level, Level::Normal);
         assert_eq!(v.dim, Dim::None);
         assert!(!v.charging);

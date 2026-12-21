@@ -1,5 +1,5 @@
 // System-tray icon (KStatusNotifierItem) with the battery drawn into the
-// penguin-mouse outline, its context menu, and the single-instance hook.
+// mouse outline, its context menu, and the single-instance hook.
 //
 // The QML side sees one object, the `tray` context property: it binds the
 // window state into it and reacts to its signals (show/hide, quit, start on

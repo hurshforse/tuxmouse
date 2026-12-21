@@ -1,6 +1,6 @@
 Name:           tuxmouse
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Linux configuration tool for the Redragon M811 RGB Pro mouse
 
 License:        GPL-3.0-or-later
@@ -93,6 +93,9 @@ udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || :
 %{_datadir}/icons/hicolor/*/apps/io.github.tuxmouse.TuxMouse*
 
 %changelog
+* Mon Dec 21 2026 TuxMouse contributors <noreply@example.invalid> - 0.1.0-2
+- Update the M811 artwork, battery tray icon and penguin logo
+
 * Sun Dec 20 2026 TuxMouse contributors <noreply@example.invalid> - 0.1.0-1
 - Initial package
 - Qt 6 / Kirigami GUI (rewrite of the GTK prototype)

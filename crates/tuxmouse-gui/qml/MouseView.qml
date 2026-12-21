@@ -26,7 +26,6 @@ Item {
     // Matte black body, readable on light and dark backgrounds.
     readonly property color bodyColor: dark ? "#2b2e33" : "#2a2c30"
     readonly property color bodyEdge: dark ? "#5a606a" : "#14161a"
-    readonly property color panelColor: dark ? "#33373d" : "#33363b"
     readonly property color seamColor: "#0c0d0f"
     readonly property color accent: Kirigami.Theme.highlightColor
 
@@ -34,6 +33,8 @@ Item {
     function decorFill(kind) {
         switch (kind) {
         case "ridge": return "#1d1f23";
+        case "cap": return "#202226";
+        case "panel": return "#383a3d";
         case "channel": return "#1a1c1f";
         case "bezel": return "#1b1d20";
         case "rest": return "#3c4047";
@@ -51,6 +52,7 @@ Item {
         case "tread": return "#3b3f46";
         case "gloss": return "#80ffffff";
         case "emblem": return "#55ffffff";
+        case "cap":
         case "bezel": return "#0d0e10";
         default: return "transparent";
         }
@@ -62,6 +64,7 @@ Item {
         case "tread": return 0.7;
         case "gloss": return 0.8;
         case "emblem": return 0.3;
+        case "cap":
         case "bezel": return 0.6;
         default: return 0;
         }
@@ -94,11 +97,15 @@ Item {
             ShapePath {
                 strokeColor: view.bodyEdge
                 strokeWidth: 0.8
-                fillGradient: LinearGradient {
-                    x1: 20; y1: 0; x2: 80; y2: 140
-                    GradientStop { position: 0; color: Qt.lighter(view.bodyColor, 1.35) }
-                    GradientStop { position: 0.55; color: view.bodyColor }
-                    GradientStop { position: 1; color: Qt.darker(view.bodyColor, 1.25) }
+                fillGradient: RadialGradient {
+                    centerX: view.which === "top" ? 62 : 63
+                    centerY: view.which === "top" ? 73 : 40
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: view.which === "top" ? 63 : 47
+                    GradientStop { position: 0; color: "#68696a" }
+                    GradientStop { position: 0.65; color: view.bodyColor }
+                    GradientStop { position: 1; color: "#17181b" }
                 }
                 PathSvg { path: view.part ? view.part.outline : "" }
             }
@@ -110,6 +117,16 @@ Item {
                 required property var modelData
                 anchors.fill: parent
                 preferredRendererType: Shape.CurveRenderer
+                readonly property bool badge: modelData.kind === "emblem"
+                readonly property bool side: view.which === "side"
+                transform: [
+                    Scale { xScale: badge && side ? 0.48 : 1; yScale: xScale },
+                    Rotation { angle: badge && side ? 49 : 0 },
+                    Translate {
+                        x: badge ? (side ? 82 : 43) : 0
+                        y: badge ? (side ? 49 : 102) : 0
+                    }
+                ]
                 // Glow halo for lit zones.
                 ShapePath {
                     readonly property bool lit: modelData.kind === "ring" || modelData.kind === "glow"
@@ -127,6 +144,21 @@ Item {
                     joinStyle: ShapePath.RoundJoin
                     capStyle: ShapePath.RoundCap
                     PathSvg { path: modelData.path }
+                }
+                ShapePath {
+                    readonly property bool panel: modelData.kind === "panel"
+                    readonly property bool cap: modelData.kind === "cap"
+                    strokeColor: "transparent"
+                    fillGradient: LinearGradient {
+                        x1: panel ? 20 : 45
+                        x2: panel ? 84 : 45
+                        y1: panel ? 8 : 0
+                        y2: panel ? 75 : 100
+                        GradientStop { position: 0; color: "#30000000" }
+                        GradientStop { position: 0.65; color: "#30ffffff" }
+                        GradientStop { position: 1; color: "#48000000" }
+                    }
+                    PathSvg { path: panel || cap || modelData.kind === "rest" ? modelData.path : "" }
                 }
             }
         }
@@ -148,7 +180,7 @@ Item {
                     fillColor: hotspot.isSel ? view.tint(view.accent, 0.55)
                               : hotspot.isHover ? view.tint(view.accent, 0.3)
                               : modelData.detached ? view.tint(Kirigami.Theme.textColor, 0.06)
-                              : (modelData.view === "side" && modelData.slot >= 8) ? "#23262a" : "#00000000"
+                              : "transparent"
                     strokeColor: hotspot.isSel ? view.accent
                                 : hotspot.isHover ? view.tint(view.accent, 0.8)
                                 : modelData.detached ? view.tint(Kirigami.Theme.textColor, 0.55)
