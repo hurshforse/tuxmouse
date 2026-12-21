@@ -1,0 +1,27 @@
+Source: tuxmouse
+Section: utils
+Priority: optional
+Maintainer: TuxMouse contributors <noreply@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+ cargo,
+ rustc (>= 1.85),
+ libgtk-4-dev,
+ libadwaita-1-dev (>= 1.5),
+ libudev-dev,
+ pkg-config,
+ desktop-file-utils,
+ appstream
+Standards-Version: 4.7.0
+Homepage: https://github.com/tuxmouse/tuxmouse
+Rules-Requires-Root: no
+
+Package: tuxmouse
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, udev, hicolor-icon-theme
+Description: Configurator for the Redragon M811 RGB Pro mouse
+ TuxMouse is a native Linux tool for the Redragon M811 RGB Pro wireless
+ gaming mouse (wired or via the 2.4 GHz dongle). It configures DPI stages,
+ polling rate, RGB lighting, button mappings and macros.
+ .
+ Includes the tuxmousectl command-line tool and a udev rule that grants the
+ logged-in user access to the device.

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TuxMouse symbolic icon: single-colour silhouette of the penguin-mouse logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#2e3436">
+    <!-- flippers -->
+    <path d="M2.8 7.9 C 1.5 8.5 0.6 9.8 1.1 10.3 C 1.5 10.6 2.3 10.2 2.8 9.9 Z"/>
+    <path d="M13.2 7.9 C 14.5 8.5 15.4 9.8 14.9 10.3 C 14.5 10.6 13.7 10.2 13.2 9.9 Z"/>
+    <!-- body with belly/face and crest cut out -->
+    <path fill-rule="evenodd" d="M8 0.6 C 11.4 0.6 13.3 5.4 13.4 9.4 C 13.5 12.7 12.1 14.8 8 14.8 C 3.9 14.8 2.5 12.7 2.6 9.4 C 2.7 5.4 4.6 0.6 8 0.6 Z
+      M8 6.4 C 6.9 5.6 5.1 5.4 4.7 6.9 C 4.4 8 4.6 8.4 4.9 8.7 C 4.2 9.5 3.9 10.4 4 11.2 C 4.2 13 5.8 14 8 14 C 10.2 14 11.8 13 12 11.2 C 12.1 10.4 11.8 9.5 11.1 8.7 C 11.4 8.4 11.6 8 11.3 6.9 C 10.9 5.4 9.1 5.6 8 6.4 Z
+      M7.2 2.1 C 7.2 1.7 8.8 1.7 8.8 2.1 L 8.8 4.6 C 8.8 5.1 7.2 5.1 7.2 4.6 Z"/>
+    <!-- eyes and beak inside the face -->
+    <circle cx="6.4" cy="7.1" r="0.6"/>
+    <circle cx="9.6" cy="7.1" r="0.6"/>
+    <path d="M7.1 7.9 L 8.9 7.9 L 8 9 Z"/>
+    <!-- feet -->
+    <ellipse cx="5.6" cy="15.1" rx="1.2" ry="0.6"/>
+    <ellipse cx="10.4" cy="15.1" rx="1.2" ry="0.6"/>
+  </g>
+</svg>

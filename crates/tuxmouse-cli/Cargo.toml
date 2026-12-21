@@ -1,0 +1,19 @@
+[package]
+name = "tuxmouse-cli"
+description = "tuxmousectl: diagnostics tool for TuxMouse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tuxmousectl"
+path = "src/main.rs"
+
+[dependencies]
+tuxmouse-hal.workspace = true
+clap.workspace = true
+log.workspace = true
+env_logger.workspace = true
+tuxmouse-core.workspace = true
+serde_json.workspace = true

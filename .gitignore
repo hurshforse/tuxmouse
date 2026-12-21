@@ -1,0 +1,9 @@
+/target
+/dist
+/vendor
+*.rpm
+*.deb
+/crates/tuxmouse-gui/.qmlls.ini
+
+# Verbatim copies of the vendor (Redragon) installer files: local RE evidence only, not redistributed
+/docs/re/vendor-*

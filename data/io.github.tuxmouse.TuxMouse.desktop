@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=TuxMouse
+GenericName=Mouse Configurator
+Comment=Configure DPI, RGB lighting, buttons and macros of the Redragon M811 RGB Pro mouse
+Exec=tuxmouse
+Icon=io.github.tuxmouse.TuxMouse
+Terminal=false
+StartupNotify=true
+Categories=Qt;KDE;Settings;HardwareSettings;
+Keywords=mouse;dpi;rgb;macro;redragon;gaming;
+StartupWMClass=io.github.tuxmouse.TuxMouse

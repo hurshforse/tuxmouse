@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# AppRun for the TuxMouse AppImage.
+HERE="$(dirname "$(readlink -f "${0}")")"
+export PATH="$HERE/usr/bin:$PATH"
+export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+RULE="$HERE/usr/share/tuxmouse/70-tuxmouse.rules"
+
+# Warn (do not block) if the user cannot open any matching hidraw node.
+found=0
+accessible=0
+for dev in /sys/class/hidraw/hidraw*; do
+    [ -e "$dev" ] || continue
+    uevent="$dev/device/uevent"
+    [ -r "$uevent" ] || continue
+    if grep -qiE 'HID_ID=0003:0000258A:0000002[EF]' "$uevent"; then
+        found=1
+        node="/dev/$(basename "$dev")"
+        [ -r "$node" ] && [ -w "$node" ] && accessible=1
+    fi
+done
+
+if [ "$found" = 1 ] && [ "$accessible" = 0 ]; then
+    cat >&2 <<EOF
+TuxMouse: no permission to access the mouse (/dev/hidraw*).
+Install the udev rule once, then replug the mouse/dongle:
+
+  sudo install -Dm644 "$RULE" /etc/udev/rules.d/70-tuxmouse.rules
+  sudo udevadm control --reload
+  sudo udevadm trigger --subsystem-match=hidraw --action=change
+
+EOF
+elif [ "$found" = 0 ]; then
+    echo "TuxMouse: no Redragon M811 detected. If it is plugged in and not detected," >&2
+    echo "install the udev rule shipped at: $RULE" >&2
+fi
+
+case "$(basename "${ARGV0:-$0}")" in
+    tuxmousectl) exec "$HERE/usr/bin/tuxmousectl" "$@" ;;
+    *) exec "$HERE/usr/bin/tuxmouse" "$@" ;;
+esac

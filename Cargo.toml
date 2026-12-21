@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/tuxmouse-core", "crates/tuxmouse-hal", "crates/tuxmouse-cli", "crates/tuxmouse-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# MSRV note: code is written against Rust 1.85 (edition 2024) features only.
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+nix = { version = "0.32", default-features = false, features = ["ioctl", "fs", "poll", "event"] }
+udev = "0.9"
+async-channel = "2"
+clap = { version = "4", features = ["derive"] }
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", default-features = false }
+cxx-qt-build = "0.10"
+
+tuxmouse-core = { path = "crates/tuxmouse-core" }
+tuxmouse-hal = { path = "crates/tuxmouse-hal" }
+
+[profile.release]
+lto = "thin"
+strip = true

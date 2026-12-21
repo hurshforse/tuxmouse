@@ -1,0 +1,16 @@
+# TuxMouse: grant the logged-in (seat) user access to the Redragon M811 RGB Pro
+# (SinoWealth, VID 258a) hidraw nodes via systemd-logind "uaccess" ACLs.
+#
+# Install:
+#   sudo install -m 644 70-tuxmouse.rules /usr/lib/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
+# then replug the mouse/dongle if access is still denied.
+#
+# 002e = wired USB, 002f = 2.4 GHz dongle.
+#
+# Packages install this file to /usr/lib/udev/rules.d/; 'make install' uses
+# $(UDEVDIR); scripts/install-udev.sh installs it to /etc/udev/rules.d/.
+# The uaccess tag needs a systemd-logind seat; on seat-less systems use
+# GROUP=/MODE= with a dedicated group instead.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="002e", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="002f", TAG+="uaccess"

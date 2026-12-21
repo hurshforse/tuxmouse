@@ -1,0 +1,26 @@
+#!/usr/bin/make -f
+export CARGO_HOME = $(CURDIR)/debian/.cargo-home
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) build PREFIX=/usr
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	cargo test --release --locked --workspace
+endif
+
+override_dh_auto_install:
+	$(MAKE) install DESTDIR=$(CURDIR)/debian/tuxmouse PREFIX=/usr UDEVDIR=/usr/lib/udev/rules.d
+
+override_dh_auto_clean:
+	rm -rf debian/.cargo-home
+
+override_dh_dwz:
+	# Rust binaries are already stripped by the release profile.
+
+override_dh_strip:
+	# Stripped via Cargo profile (strip = true).

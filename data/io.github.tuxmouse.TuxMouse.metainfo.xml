@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tuxmouse.TuxMouse</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>TuxMouse</name>
+  <summary>Configure the Redragon M811 RGB Pro gaming mouse</summary>
+  <developer id="io.github.tuxmouse">
+    <name>The TuxMouse contributors</name>
+  </developer>
+  <description>
+    <p>
+      TuxMouse is a native Linux configurator for the Redragon M811 RGB Pro
+      wireless mouse, wired or through its 2.4 GHz dongle. It is a native Qt 6
+      and Kirigami application that fits into KDE Plasma and replaces the
+      Windows-only vendor application.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Set up to eight DPI stages and the polling rate</li>
+      <li>Choose RGB lighting effects, colours and brightness</li>
+      <li>Remap buttons and record macros</li>
+      <li>Read the battery level and connection state</li>
+      <li>Optional system tray icon showing the battery level, with close-to-tray</li>
+      <li>Optional start on login, hidden in the tray</li>
+      <li>A command-line tool, tuxmousectl, for scripting</li>
+    </ul>
+    <p>
+      Access to the mouse needs a udev rule, which is installed by the
+      distribution packages. See the project documentation for manual setup.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.tuxmouse.TuxMouse.desktop</launchable>
+  <url type="homepage">https://github.com/tuxmouse/tuxmouse</url>
+  <url type="bugtracker">https://github.com/tuxmouse/tuxmouse/issues</url>
+  <categories>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+  <keywords>
+    <keyword>mouse</keyword>
+    <keyword>dpi</keyword>
+    <keyword>rgb</keyword>
+    <keyword>macro</keyword>
+    <keyword>redragon</keyword>
+    <keyword>gaming</keyword>
+  </keywords>
+  <provides>
+    <binary>tuxmouse</binary>
+    <binary>tuxmousectl</binary>
+    <modalias>usb:v258Ap002E*</modalias>
+    <modalias>usb:v258Ap002F*</modalias>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <branding>
+    <color type="primary" scheme_preference="light">#a9b8f0</color>
+    <color type="primary" scheme_preference="dark">#2c3560</color>
+  </branding>
+  <releases>
+    <release version="0.1.0" date="2026-12-20">
+      <description>
+        <p>First release: DPI, polling rate, RGB lighting, button remapping and macros, with a Qt 6 / Kirigami interface, a battery tray icon, close-to-tray and start on login.</p>
+      </description>
+    </release>
+  </releases>
+</component>

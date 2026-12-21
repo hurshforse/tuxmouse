@@ -1,0 +1,12 @@
+[package]
+name = "tuxmouse-core"
+description = "Pure data model for TuxMouse (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  fedora:
+    name: fmt / clippy / test (Fedora 44)
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y git cargo rust clippy rustfmt gcc gcc-c++ make pkgconf-pkg-config \
+            systemd-devel qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
+            kf6-kirigami-devel kf6-kstatusnotifieritem-devel kf6-kdbusaddons-devel \
+            kf6-kirigami kf6-kirigami-addons desktop-file-utils appstream
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Validate desktop and AppStream files
+        run: make check-data
+
+  rpm:
+    name: package (rpm, Fedora 44)
+    runs-on: ubuntu-latest
+    container: fedora:44
+    needs: fedora
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y git cargo rust gcc gcc-c++ make rpm-build pkgconf-pkg-config \
+            systemd-devel systemd-rpm-macros desktop-file-utils libappstream-glib appstream \
+            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel kf6-kirigami-devel \
+            kf6-kstatusnotifieritem-devel kf6-kdbusaddons-devel kf6-kirigami \
+            kf6-kirigami-addons tar gzip
+      - uses: actions/checkout@v4
+      - run: scripts/build-rpm.sh --vendor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuxmouse-rpm
+          path: dist/*.rpm

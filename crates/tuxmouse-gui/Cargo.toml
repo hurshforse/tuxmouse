@@ -1,0 +1,27 @@
+[package]
+name = "tuxmouse-gui"
+description = "TuxMouse: configure your gaming mouse on Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+links = "tuxmouse-gui"
+
+[[bin]]
+name = "tuxmouse"
+path = "src/main.rs"
+
+[dependencies]
+tuxmouse-core.workspace = true
+tuxmouse-hal.workspace = true
+async-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+env_logger.workspace = true
+cxx.workspace = true
+cxx-qt.workspace = true
+cxx-qt-lib = { workspace = true, features = ["qt_gui", "qt_qml"] }
+
+[build-dependencies]
+cxx-qt-build.workspace = true

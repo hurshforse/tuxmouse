@@ -1,0 +1,30 @@
+app-id: io.github.tuxmouse.TuxMouse
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: tuxmouse
+finish-args:
+  - --device=all
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/tuxmouse/cargo
+modules:
+  - name: tuxmouse
+    buildsystem: simple
+    build-commands:
+      # Offline build: crates come from cargo-sources.json (see README.md),
+      # which provides cargo/config and cargo/vendor.
+      - mkdir -p .cargo && cp cargo/config .cargo/config.toml
+      - make build PREFIX=/app CARGO_FLAGS="--locked --offline"
+      - make install PREFIX=/app UDEVDIR=/app/share/tuxmouse/udev
+    sources:
+      - type: dir
+        path: ../..
+      # Generated with flatpak-cargo-generator.py from Cargo.lock:
+      - cargo-sources.json

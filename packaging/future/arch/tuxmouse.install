@@ -1,0 +1,19 @@
+reload_udev() {
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload || true
+    udevadm trigger --subsystem-match=hidraw --action=change || true
+  fi
+}
+
+post_install() {
+  reload_udev
+  echo "TuxMouse: if the mouse is not accessible, replug the mouse/dongle."
+}
+
+post_upgrade() {
+  reload_udev
+}
+
+post_remove() {
+  reload_udev
+}

@@ -1,0 +1,15 @@
+[package]
+name = "tuxmouse-hal"
+description = "Hardware abstraction layer for TuxMouse (hidraw, discovery, hotplug)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+log.workspace = true
+nix.workspace = true
+udev.workspace = true
+async-channel.workspace = true
+tuxmouse-core.workspace = true

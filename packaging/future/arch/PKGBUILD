@@ -1,0 +1,40 @@
+# Maintainer: TuxMouse contributors <noreply@example.invalid>
+pkgname=tuxmouse
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Native Linux configurator for the Redragon M811 RGB Pro mouse'
+arch=('x86_64' 'aarch64')
+url='https://github.com/tuxmouse/tuxmouse'
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'libadwaita' 'systemd-libs' 'hicolor-icon-theme')
+makedepends=('cargo' 'pkgconf')
+checkdepends=()
+install=tuxmouse.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+options=('!lto')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  make build PREFIX=/usr CARGO_FLAGS="--locked --offline"
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --release --locked --offline --workspace
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make install DESTDIR="$pkgdir" PREFIX=/usr UDEVDIR=/usr/lib/udev/rules.d
+}
