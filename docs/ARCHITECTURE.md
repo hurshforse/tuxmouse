@@ -100,8 +100,8 @@ pub enum Command {
     Refresh,                       // re-read config + status
     Apply(Box<DeviceConfig>),      // read-modify-write everything that changed
     FactoryReset,                  // opcode 0x40, only after explicit UI confirmation
-    PollStatus,                    // battery / link; the GUI sends it every 30 s while the window is shown,
-                                   // every 60 s while it is hidden, and every 5 s while the mouse is offline
+    PollStatus,                    // battery / link every 20 s while hidden, or while shown
+                                   // every 15 s online and every 2.5 s offline
     PollStage,                     // active DPI stage: one general-block read (~20 ms); the GUI sends it
                                    // every 1.5 s while the window is shown (the dongle sends no DPI notification)
     Shutdown,

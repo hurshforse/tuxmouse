@@ -11,7 +11,7 @@ Item {
 
     property string which: "top"
     property var geom            // illustration JSON
-    property var leds: ({})      // {"logo","keys","glow","level"}
+    property var leds: ({})      // {"logo","keys","glowStart","glow","level"}
     property color ringColor: "black"
     property int selected: -1
     property bool interactive: true
@@ -40,7 +40,6 @@ Item {
         case "rest": return "#3c4047";
         case "wheel": return "#16181b";
         case "emblem": return view.leds.logo || "#000000";
-        case "glow": return view.leds.glow || "#000000";
         case "texture": return "#4a4f57";
         default: return "transparent";
         }
@@ -127,11 +126,10 @@ Item {
                         y: badge ? (side ? 49 : 102) : 0
                     }
                 ]
-                // Glow halo for lit zones.
+                // Wheel halo.
                 ShapePath {
-                    readonly property bool lit: modelData.kind === "ring" || modelData.kind === "glow"
-                    strokeColor: lit ? view.tint(modelData.kind === "ring" ? view.ringColor : (view.leds.glow || "#000000"), modelData.kind === "ring" ? 0.35 : 0.22) : "transparent"
-                    strokeWidth: lit ? (modelData.kind === "ring" ? 3.2 : 3.6) : 0
+                    strokeColor: modelData.kind === "ring" ? view.tint(view.ringColor, 0.35) : "transparent"
+                    strokeWidth: 3.2
                     fillColor: "transparent"
                     joinStyle: ShapePath.RoundJoin
                     capStyle: ShapePath.RoundCap
@@ -160,6 +158,41 @@ Item {
                     }
                     PathSvg { path: panel || cap || modelData.kind === "rest" ? modelData.path : "" }
                 }
+            }
+        }
+        // A continuous rear diffuser with a softer reflection below the lip.
+        Shape {
+            id: strip
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            readonly property color start: view.leds.glowStart || "black"
+            readonly property color end: view.leds.glow || "black"
+            readonly property real level: view.leds.level ? view.leds.level[0] : 0
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: view.tint(strip.end, 0.10 * strip.level)
+                strokeWidth: 2.8
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: view.part ? view.part.rearStrip : "" }
+            }
+            ShapePath {
+                strokeColor: "transparent"
+                fillGradient: LinearGradient {
+                    x1: view.which === "top" ? 10 : 35
+                    x2: 91
+                    y1: 0
+                    y2: 0
+                    GradientStop { position: 0; color: strip.start }
+                    GradientStop {
+                        position: 0.5
+                        // Keep the middle of the streaming strip as bright as its ends.
+                        color: strip.start === strip.end ? strip.end : Qt.rgba(Math.min(strip.level, strip.start.r + strip.end.r),
+                                       Math.min(strip.level, strip.start.g + strip.end.g),
+                                       Math.min(strip.level, strip.start.b + strip.end.b), 1)
+                    }
+                    GradientStop { position: 1; color: strip.end }
+                }
+                PathSvg { path: view.part ? view.part.rearStrip : "" }
             }
         }
         // Buttons.

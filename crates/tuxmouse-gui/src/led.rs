@@ -173,7 +173,7 @@ pub fn led_frame(
     }
 }
 
-/// One frame for QML: `{"logo": "#rrggbb", "keys": ..., "glow": ...,
+/// One frame for QML: `{"logo": "#rrggbb", "keys": ..., "glow": ..., "glowStart": ...,
 /// "level": [logo, keys]}`. Zone 1 (rear) lights the palm logo and the
 /// underglow strip, zone 2 (front) the side-key numbers.
 pub fn frame_json(
@@ -188,6 +188,8 @@ pub fn frame_json(
     json!({
         "logo": f[1].hex(),
         "keys": f[2].hex(),
+        // Streaming spans the neighbouring hues along the rear diffuser.
+        "glowStart": if effect == LightingEffect::ColorfulStreaming { f[2].hex() } else { f[1].hex() },
         "glow": f[1].hex(),
         "level": [f[1].intensity, f[2].intensity],
     })
@@ -196,6 +198,18 @@ pub fn frame_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rear_strip_tracks_the_effect() {
+        let frame = |effect| frame_json(effect, None, 4, 4, true, 0.0);
+        let streaming = frame(LightingEffect::ColorfulStreaming);
+        assert_ne!(streaming["glowStart"], streaming["glow"]);
+        for effect in [LightingEffect::Steady, LightingEffect::Off] {
+            let f = frame(effect);
+            assert_eq!(f["glowStart"], f["logo"]);
+            assert_eq!(f["glow"], f["logo"]);
+        }
+    }
 
     #[test]
     fn static_effects_do_not_animate() {

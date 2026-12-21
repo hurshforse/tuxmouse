@@ -270,6 +270,19 @@ fn side_outline() -> String {
     "M 3 57 Q 4 51 13 46 C 24 38 41 35 54 36 C 72 36 91 52 96 69 C 101 84 87 89 62 103 Q 59 105 54 104 L 33 98 Q 29 97 28 93 L 25 80 C 22 71 3 68 3 57 Z".into()
 }
 
+// The diffuser follows the bottom lip from the thumb rest around the heel.
+// Both ribbons start on the thumb side so their colour gradients agree.
+fn rear_strip(view: View) -> &'static str {
+    match view {
+        View::Top => {
+            "M 7 93 L 29 119 Q 41 133 54 133 C 62 133 74 125 81 107 L 91 94 Q 88 101 82 108 C 74 128 61 135 54 135 Q 40 135 28 120 Z"
+        }
+        View::Side => {
+            "M 34 98 L 54 102 Q 58 103 62 101 C 84 89 95 84 96 75 C 97 85 84 91 62 103 Q 59 105 54 104 Z"
+        }
+    }
+}
+
 // Stylized dragon silhouette in local coordinates for both illuminated badges.
 const DRAGON: &str = "M 1 8 L 5 7 L 7 5 L 10 5 L 12 2 L 12 5 L 15 1 L 14 6 L 11 9 L 12 7 L 8 8 L 7 11 L 5 9 L 3 10 Z M 6 14 Q 14 13 13 8 L 16 5 L 15 9 Q 19 7 15 1 Q 23 1 24 10 L 21 8 L 21 11 L 18 9 Q 17 14 6 14 Z";
 
@@ -292,7 +305,6 @@ fn decorations() -> Vec<(View, &'static str, String)> {
         (Side,"ring","M 17 43 Q 22 38 30 43 M 15 46 Q 19 42 26 44".into()),
         (Side,"cap","M 32 43 L 35 41 L 42 40 L 42 42 Z M 43 42 L 44 40 L 52 40 L 51 42 Z".into()),
         (Side,"bezel","M 21 59 Q 20 55 26 55 L 56 55.5 Q 66 56 61 62 L 58 66 L 62 68 L 64 81 Q 64 85 58 84 L 30 83 Q 26 83 25 79 Z".into()),
-        (Side,"glow","M 61 103 Q 72 98 85 89 Q 75 97 61 104 Z".into()),
         (Side,"emblem",DRAGON.into()),
     ];
     // Reuse the hit paths for the molded button faces.
@@ -363,6 +375,7 @@ pub fn illustration_json() -> Value {
     let views = |v: View| {
         json!({
             "outline": if v == View::Top { top_outline() } else { side_outline() },
+            "rearStrip": rear_strip(v),
             "decor": decorations()
                 .into_iter()
                 .filter(|d| d.0 == v)
