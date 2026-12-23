@@ -45,7 +45,7 @@ fn hsv(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 
 /// Whether an effect changes over time (needs the tick callback).
 ///
-/// Colorful Tail, Stars Twinkle and Wave light nothing on the M811 firmware
+/// Colorful Steady, Colorful Tail, Stars Twinkle and Wave draw nothing on the M811 firmware
 /// (hardware-verified), so they preview as dark and static.
 pub fn is_animated(e: LightingEffect) -> bool {
     matches!(
@@ -127,6 +127,7 @@ pub fn led_frame(
     };
     match effect {
         LightingEffect::Off
+        | LightingEffect::ColorfulSteady
         | LightingEffect::ColorfulTail
         | LightingEffect::StarsTwinkle
         | LightingEffect::Wave => [off; 3],
@@ -150,10 +151,6 @@ pub fn led_frame(
         LightingEffect::Neon => {
             let h = t * rate * 0.15;
             [led(hsv(h, 1.0, 1.0), bri); 3]
-        }
-        // Static single-colour gradient, bright at the front, dark at the rear.
-        LightingEffect::ColorfulSteady => {
-            [led(col(0), bri), led(col(0), bri * 0.3), led(col(0), bri)]
         }
         // Blinking: on / off, alternating between the effect's colours.
         LightingEffect::Flicker => {
@@ -249,6 +246,7 @@ mod tests {
     #[test]
     fn unsupported_effects_are_dark() {
         for e in [
+            LightingEffect::ColorfulSteady,
             LightingEffect::ColorfulTail,
             LightingEffect::StarsTwinkle,
             LightingEffect::Wave,
@@ -265,13 +263,6 @@ mod tests {
         let on = led_frame(LightingEffect::Flicker, None, 4, 4, true, 0.05);
         let off = led_frame(LightingEffect::Flicker, None, 4, 4, true, 0.25);
         assert!(on[1].intensity > 0.9 && off[1].intensity == 0.0);
-    }
-
-    #[test]
-    fn colorful_steady_is_bright_front_dark_rear() {
-        let f = led_frame(LightingEffect::ColorfulSteady, None, 4, 4, true, 0.0);
-        assert!(f[2].intensity > f[1].intensity);
-        assert_eq!(f[1].color, f[2].color);
     }
 
     #[test]

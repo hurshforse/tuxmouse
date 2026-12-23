@@ -51,6 +51,9 @@ pub struct ButtonInfo {
     pub name: &'static str,
     /// Where the button is ("Top", "Left side", ...), for grouping in the UI.
     pub location: &'static str,
+    /// `false` for a slot of the button matrix that is not a button (a physical
+    /// switch): its action is never offered for editing or changed.
+    pub assignable: bool,
     /// Factory-default action, as a constructor so this can be `const`.
     #[serde(skip)]
     pub default_action: fn() -> ButtonAction,
@@ -77,6 +80,16 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
+    /// Puts the `current` (device) action back into every non-assignable slot of
+    /// `buttons`, so a profile or edit never changes it.
+    pub fn keep_fixed_buttons(&self, buttons: &mut [ButtonAction], current: &[ButtonAction]) {
+        for ((info, b), cur) in self.buttons.iter().zip(buttons).zip(current) {
+            if !info.assignable {
+                b.clone_from(cur);
+            }
+        }
+    }
+
     pub fn status(&self, f: Feature) -> FeatureStatus {
         self.features
             .iter()

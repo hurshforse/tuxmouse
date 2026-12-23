@@ -58,11 +58,11 @@ The labels below are the feature statuses from the model description in the code
 |---|---|
 | Off | Hardware verified |
 | Colorful Streaming | Implemented |
-| Steady (7 preset colours) | Implemented |
-| Breathing | Implemented |
+| Steady (any colour) | Hardware verified |
+| Breathing | Implemented (one custom colour verified) |
 | Neon | Implemented |
 | Flicker | Implemented |
-| Colorful Steady | Not offered in the app (the firmware shows a single-colour gradient; `tuxmousectl` refuses it) |
+| Colorful Steady | Not offered in the app (the firmware draws nothing for it; `tuxmousectl` refuses it) |
 | Colorful Tail, Stars Twinkle, Wave | Unsupported (the firmware lights nothing for these) |
 
 Each effect that is marked Implemented has been seen rendering on hardware, but its speed,
@@ -74,7 +74,10 @@ brightness, direction and colour parameters have not all been tested.
 * Media keys work on Linux when they are sent as keyboard keys (volume, play, stop, next, previous
   and similar). Media player, Email, My computer and Web favorites only work on Windows, because of
   a firmware quirk. TuxMouse warns you when you pick one of them.
-* Steady lighting accepts the seven preset colours only. The mouse stores a preset number, not RGB.
+* Steady takes any colour. It applies to the side keys, logo and rear strip together: they
+  cannot be given separate colours. The wheel shows the active DPI stage colour.
+* The underside switch has Off, On and Eco positions. Eco turns all the lights off, whatever the
+  lighting settings are. The switch is not a button, so TuxMouse does not list it.
 
 ## Screenshots
 
@@ -156,6 +159,7 @@ tuxmousectl dump                                  # full decoded configuration
 tuxmousectl set dpi --stages 800,1600,3200 --current 2
 tuxmousectl set polling 500
 tuxmousectl set lighting steady --color orange
+tuxmousectl set lighting steady --color '#ff286e' # any hex colour
 tuxmousectl set button side1 media:volup
 tuxmousectl export my-profile.json                # save the configuration to a file
 tuxmousectl import my-profile.json                # load it back onto the mouse
@@ -176,8 +180,8 @@ TuxMouse is designed to change only what you ask for:
   fields you edited, and keeps every other byte.
 * It never sends firmware-update or bootloader commands. Factory reset is the only destructive
   command, and it runs only after you confirm.
-* Features whose wire format is not understood (onboard macros, Colorful Steady) are marked
-  Experimental and are off until you opt in.
+* Features whose wire format is not understood (onboard macros) are marked Experimental and are off
+  until you opt in. Lighting modes that draw nothing on the mouse (Colorful Steady and others) are refused.
 
 ## Documentation
 

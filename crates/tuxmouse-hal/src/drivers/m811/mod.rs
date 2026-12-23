@@ -443,7 +443,7 @@ impl MouseDriver for M811Driver {
         let cur_matrix = self.read_matrix_raw()?;
         // Only fields the caller changed relative to the config it was editing are applied;
         // everything else keeps the fresh device value.
-        let (rate, dpi, lighting, buttons) = {
+        let (rate, dpi, lighting, mut buttons) = {
             let (fr, fd, fl) = codec::decode_general(&cur_general)?;
             let fb = codec::decode_matrix(&cur_matrix)?;
             match self.base.as_ref() {
@@ -456,10 +456,12 @@ impl MouseDriver for M811Driver {
                 ),
             }
         };
+        // Slots that are not buttons always keep what the mouse holds.
+        M811.keep_fixed_buttons(&mut buttons, &codec::decode_matrix(&cur_matrix)?);
         // Encode everything before sending anything.
         let new_general = codec::encode_general(&cur_general, rate, &dpi, &lighting)?;
-        // Mode bytes 0,1,2,3,5,7 are hardware-verified; 6 (static gradient) needs the
-        // experimental flag; 4/8/9 render nothing and are refused by the codec.
+        // Mode bytes 0,1,2,3,5,7 are hardware-verified; 4/8/9 render nothing and 6 draws
+        // nothing, so the codec refuses all four.
         let (cur_mode, new_mode) = (cur_general[codec::OFF_MODE], new_general[codec::OFF_MODE]);
         if new_mode != cur_mode && !lighting_mode_allowed(new_mode, self.experimental) {
             return Err(HalError::Unsupported(format!(

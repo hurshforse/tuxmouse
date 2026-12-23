@@ -74,6 +74,7 @@ PageScroll {
                 required property int index
                 readonly property bool current: page.cfg && page.cfg.effect === modelData.id
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 Layout.preferredWidth: grid.cardMin
                 hoverEnabled: true
                 checkable: true
@@ -199,46 +200,153 @@ PageScroll {
             checked: page.params ? page.params.reverse : false
             onToggled: page.backend.setEffectParam("reverse", checked ? 1 : 0)
         }
-        // Preset palette (e.g. Steady: 7 colours, stored as a preset index).
-        FormRow {
-            visible: !!page.caps && page.caps.colors > 0 && page.caps.palette.length > 0
-            text: "Colour"
-            description: "The mouse offers these preset colours for this effect"
-            descriptionItem.wrapMode: Text.Wrap
-            trailing: RowLayout {
+        // Quick picks plus any colour from the dialog (Steady). Title above a
+        // wrapping row, so it fits a narrow window.
+        FormCard.AbstractFormDelegate {
+            visible: !!page.caps && page.caps.colors > 0 && page.caps.presets.length > 0
+            hoverEnabled: false
+            focusPolicy: Qt.NoFocus
+            contentItem: ColumnLayout {
+                id: picks
+                readonly property string currentColor: page.params && page.params.colors.length > 0 ? page.params.colors[0] : ""
+                readonly property bool custom: !!page.caps && currentColor !== ""
+                                               && !page.caps.presets.some(p => p.color === currentColor)
+                function pickCustom() {
+                    page.app.pickColor(currentColor, "Custom colour", c => page.backend.setEffectColor(0, c));
+                }
                 spacing: Kirigami.Units.smallSpacing
-                Repeater {
-                    model: page.caps ? page.caps.palette : []
-                    delegate: ColorSwatchButton {
-                        required property var modelData
-                        swatch: modelData.color
-                        title: modelData.name
-                        selected: page.params && page.params.colors.length > 0 && page.params.colors[0] === modelData.color
-                        onClicked: page.backend.setEffectColor(0, modelData.color)
+                QQC2.Label {
+                    text: "Colour"
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    spacing: Kirigami.Units.smallSpacing
+                    Repeater {
+                        model: page.caps ? page.caps.presets : []
+                        delegate: Item {
+                            required property var modelData
+                            implicitWidth: preset.implicitWidth
+                            implicitHeight: customButton.implicitHeight
+                            ColorSwatchButton {
+                                id: preset
+                                anchors.centerIn: parent
+                                swatch: parent.modelData.color
+                                title: parent.modelData.name
+                                selected: picks.currentColor === parent.modelData.color
+                                Accessible.checkable: true
+                                Accessible.checked: selected
+                                onClicked: page.backend.setEffectColor(0, parent.modelData.color)
+                            }
+                        }
+                    }
+                    Item {
+                        visible: picks.custom
+                        implicitWidth: customSwatch.implicitWidth
+                        implicitHeight: customButton.implicitHeight
+                        ColorSwatchButton {
+                            id: customSwatch
+                            anchors.centerIn: parent
+                            swatch: picks.currentColor || "white"
+                            title: "Custom colour " + picks.currentColor
+                            selected: true
+                            Accessible.checkable: true
+                            Accessible.checked: true
+                            onClicked: picks.pickCustom()
+                        }
+                    }
+                    QQC2.Button {
+                        id: customButton
+                        text: "Custom…"
+                        icon.name: "color-picker"
+                        Accessible.name: "Custom colour"
+                        onClicked: picks.pickCustom()
                     }
                 }
             }
         }
-        // Free RGB colours.
-        FormRow {
-            visible: !!page.caps && page.caps.colors > 0 && page.caps.palette.length === 0
-            text: page.caps && page.caps.colors === 1 ? "Colour" : "Colours"
-            description: page.cfg && page.cfg.effect === "ColorfulSteady"
-                         ? "Stored colours; on the mouse this effect shows a single-colour gradient"
-                         : (page.caps && page.caps.colors > 1 ? "The effect cycles through these colours" : "")
-            descriptionItem.wrapMode: Text.Wrap
-            trailing: Flow {
+        // Effects without quick picks: one swatch per colour.
+        FormCard.AbstractFormDelegate {
+            id: colourList
+            readonly property int count: page.params ? page.params.colors.length : 0
+            readonly property bool variable: !!page.caps && page.caps.variableColors
+            visible: !!page.caps && page.caps.colors > 0 && page.caps.presets.length === 0
+            hoverEnabled: false
+            focusPolicy: Qt.NoFocus
+            contentItem: ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing
-                width: Math.min(implicitWidth, Kirigami.Units.gridUnit * 14)
-                Repeater {
-                    model: page.params ? page.params.colors : []
-                    delegate: ColorSwatchButton {
-                        required property string modelData
-                        required property int index
-                        swatch: modelData
-                        title: "Colour " + (index + 1)
-                        onClicked: page.app.pickColor(modelData, "Colour " + (index + 1),
-                                                      c => page.backend.setEffectColor(index, c))
+                QQC2.Label {
+                    text: page.caps && page.caps.colors === 1 ? "Colour" : "Colours"
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    visible: !!page.caps && page.caps.colors > 1
+                    text: "The effect cycles through these colours"
+                    color: Kirigami.Theme.disabledTextColor
+                    wrapMode: Text.Wrap
+                    font: Kirigami.Theme.smallFont
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    spacing: Kirigami.Units.largeSpacing
+                    Repeater {
+                        id: colourRows
+                        // A count, not the list: delegates (and keyboard focus) survive edits.
+                        model: colourList.count
+                        delegate: Row {
+                            id: entry
+                            readonly property Item remove: removeButton
+                            required property int index
+                            readonly property string value: (page.params && page.params.colors[index]) || "white"
+                            spacing: 2
+                            ColorSwatchButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                swatch: entry.value
+                                title: "Colour " + (entry.index + 1)
+                                onClicked: {
+                                    const i = entry.index;
+                                    page.app.pickColor(entry.value, "Colour " + (i + 1),
+                                                       c => page.backend.setEffectColor(i, c));
+                                }
+                            }
+                            QQC2.ToolButton {
+                                id: removeButton
+                                visible: colourList.variable
+                                enabled: colourList.count > 1
+                                icon.name: "list-remove"
+                                display: QQC2.AbstractButton.IconOnly
+                                text: "Remove colour " + (entry.index + 1)
+                                Accessible.name: text
+                                QQC2.ToolTip.visible: hovered
+                                QQC2.ToolTip.text: text
+                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                onClicked: {
+                                    // This row may go away; keep keyboard focus on the page.
+                                    const keyboard = removeButton.visualFocus;
+                                    const next = addButton;
+                                    page.backend.removeEffectColor(entry.index);
+                                    if (keyboard)
+                                        next.forceActiveFocus(Qt.TabFocusReason);
+                                }
+                            }
+                        }
+                    }
+                    QQC2.Button {
+                        id: addButton
+                        visible: colourList.variable
+                        enabled: !!page.caps && colourList.count < page.caps.colors
+                        text: "Add colour"
+                        icon.name: "list-add"
+                        Accessible.name: text
+                        onClicked: {
+                            // Disabled once the list is full; keep keyboard focus nearby.
+                            const keyboard = addButton.visualFocus;
+                            page.backend.addEffectColor();
+                            if (keyboard && !addButton.enabled)
+                                colourRows.itemAt(colourList.count - 1)?.remove.forceActiveFocus(Qt.TabFocusReason);
+                        }
                     }
                 }
             }
@@ -247,5 +355,12 @@ PageScroll {
             visible: !!page.caps && !page.caps.speed && !page.caps.brightness && !page.caps.direction && page.caps.colors === 0
             text: page.cfg && page.cfg.effect === "Off" ? "All LEDs are switched off" : "This effect has no adjustable settings"
         }
+    }
+    QQC2.Label {
+        Layout.fillWidth: true
+        text: "Lights stay off while the switch under the mouse is set to Eco."
+        color: Kirigami.Theme.disabledTextColor
+        wrapMode: Text.Wrap
+        font: Kirigami.Theme.smallFont
     }
 }

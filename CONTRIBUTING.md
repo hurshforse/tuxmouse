@@ -49,7 +49,7 @@ change or build those files as part of a normal change. Build dependencies are i
 
 ## Commit messages
 
-* Use a short summary line in the imperative mood, for example `Steady: reject colours outside the preset palette`.
+* Use a short summary line in the imperative mood, for example `Steady: write custom colours to list entry 0`.
 * Add a body when the reason is not obvious from the diff. Mention any protocol evidence it relies on.
 
 ## Hardware safety rules

@@ -45,7 +45,7 @@ pub fn feature_name(f: Feature) -> (&'static str, &'static str) {
         Feature::Dpi => ("DPI stages", "Sensitivity levels and stage colours"),
         Feature::PollingRate => ("Polling rate", "Report rate 125 – 1000 Hz"),
         Feature::Lighting => ("Lighting", "RGB effects, speed and brightness"),
-        Feature::ButtonMapping => ("Button mapping", "Assigning functions to the 16 buttons"),
+        Feature::ButtonMapping => ("Button mapping", "Assigning functions to the 15 buttons"),
         Feature::Macros => ("Onboard macros", "Macros stored in the mouse"),
         Feature::Battery => ("Battery level", "Charge level and charging state"),
         Feature::LinkStatus => ("Link status", "Receiver / mouse online state"),
@@ -98,14 +98,7 @@ fn swatch(
                 bri,
                 x * span,
             );
-            let l = if e == LightingEffect::ColorfulSteady {
-                led::LedPreview {
-                    color: f[2].color,
-                    intensity: f[2].intensity + (f[1].intensity - f[2].intensity) * x,
-                }
-            } else {
-                f[2]
-            };
+            let l = f[2];
             let k = 0.1 + 0.9 * l.intensity;
             let c = |v: f64| ((v * k + 0.06).clamp(0.0, 1.0) * 255.0).round() as u8;
             format!(
@@ -128,6 +121,7 @@ pub fn model_json(m: &ModelInfo) -> Value {
             "slot": i,
             "name": b.name,
             "location": b.location,
+            "assignable": b.assignable,
             "badge": mouse_geom::badge(i),
             "defaultAction": crate::describe::action(&(b.default_action)(), None),
         })).collect::<Vec<_>>(),
@@ -143,7 +137,8 @@ pub fn model_json(m: &ModelInfo) -> Value {
             "brightness": c.brightness,
             "direction": c.direction,
             "colors": c.colors,
-            "palette": c.palette.iter().map(|p| json!({"color": hex(*p), "name": colour_name(*p)})).collect::<Vec<_>>(),
+            "presets": c.presets.iter().map(|p| json!({"color": hex(*p), "name": colour_name(*p)})).collect::<Vec<_>>(),
+            "variableColors": c.variable_colors,
             "animated": led::is_animated(c.effect),
         })).collect::<Vec<_>>(),
         "lightingStatus": status(m.status(Feature::Lighting)),
@@ -166,7 +161,7 @@ pub fn short_name(full: &str) -> &str {
     }
 }
 
-/// Human-readable name of a palette colour ("Red"), or its hex code.
+/// Human-readable name of a colour ("Red"), or its hex code.
 pub fn colour_name(c: Rgb) -> String {
     match c.name() {
         Some(n) => {
@@ -189,7 +184,14 @@ pub fn config_json(cfg: &DeviceConfig, m: &ModelInfo) -> Value {
         .get(&effect)
         .cloned()
         .unwrap_or_default();
-    let ncolors = caps.map(|c| c.colors).unwrap_or(0);
+    // A variable list is shown as it is; a fixed number of colours is padded.
+    let ncolors = caps.map_or(0, |c| {
+        if c.variable_colors {
+            p.colors.len().min(c.colors)
+        } else {
+            c.colors
+        }
+    });
     let colors: Vec<String> = (0..ncolors)
         .map(|i| hex(p.colors.get(i).copied().unwrap_or(Rgb::new(255, 255, 255))))
         .collect();
@@ -395,13 +397,38 @@ mod tests {
         let m = model_json(&fake::M811);
         assert_eq!(m["shortName"], "M811 RGB Pro");
         assert_eq!(m["buttons"][8]["badge"], "1");
+        assert_eq!(m["buttons"][7]["assignable"], false);
+        assert_eq!(m["buttons"][8]["assignable"], true);
         assert!(
             m["effects"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|e| e["id"] == "Steady" && e["palette"].as_array().unwrap().len() == 7)
+                .any(|e| e["id"] == "Steady"
+                    && e["presets"].as_array().unwrap().len() == 7
+                    && e["variableColors"] == false)
         );
+        assert!(
+            m["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["id"] == "Breathing" && e["variableColors"] == true)
+        );
+    }
+
+    #[test]
+    fn variable_colour_lists_are_not_padded() {
+        let mut cfg = fake::default_config(&fake::M811);
+        cfg.lighting.effect = LightingEffect::Breathing;
+        let p = cfg
+            .lighting
+            .params
+            .get_mut(&LightingEffect::Breathing)
+            .unwrap();
+        p.colors.truncate(1);
+        let j = config_json(&cfg, &fake::M811);
+        assert_eq!(j["params"]["colors"], json!(["#ff0000"]));
     }
 
     #[test]

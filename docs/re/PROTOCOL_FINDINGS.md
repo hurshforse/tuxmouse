@@ -101,7 +101,7 @@ LED slots (slot n = LED mode n; speed/brightness are nibbles mapped via the Cfg 
 | Slot | Offset | Layout |
 |---|---|---|
 | 1 | 0x3e,0x3f | [0x3e]=(bri<<4)|speed ; [0x3f]=1 if direction==3 else 0 |
-| 2 | 0x40,0x41-43 | [0x40] hi=bri ; RGB colour at 0x41..0x43 |
+| 2 | 0x40,0x41-43 | [0x40] hi=bri ; RGB colour at 0x41..0x43 (superseded: the colour is in the list at 0x5e, see HARDWARE_VERIFICATION.md 2026-12-22) |
 | 3 | 0x44,0x45,0x46.. | [0x44]=(bri<<4)|speed ; [0x45]=colour count ; RGB list from 0x46 (<=7) |
 | 4 | 0x5b | lo nibble = speed |
 | 5 | 0x5c | (bri<<4)|speed |
@@ -218,7 +218,7 @@ Mapping hw (reader 0x442a80) <-> UI id (writer 0x40a9d0) <-> text key (name func
 | 50 00 (reader) / 50 01 (writer) | 0x80000a2 | tc_key_off | Disable |
 | 50 02 | 0x80000a7 | tc_rgb | RGB ON/OFF |
 | 50 04 | 0x80000ac | tc_reportsw | Polling rate switch |
-| 50 06 | 0x80000ab | tc_msg31 (global 0x601c50, confirmed by loader push at 0x42dc9f..0x42dcd4) | "Switch mode" (default of K16, top rear button; the id is also the placeholder "default key slot", handler 0x4133a0) |
+| 50 06 | 0x80000ab | tc_msg31 (global 0x601c50, confirmed by loader push at 0x42dc9f..0x42dcd4) | "Switch mode" (default of K16, top rear button; the id is also the placeholder "default key slot", handler 0x4133a0) (superseded: it is the underside Off/On/Eco switch, per the owner) |
 | 50 07 | 0x80000ae | tc_rgbsw | RGB Switch |
 | 50 08 (reader only) | 0x80000c2 | none (empty name) | [UNK]; writer never emits it |
 | (none) | 0x80000b0 | tc_prosw | Profile Switch: no hardware code exists in reader/writer (ShowProSw=0) |

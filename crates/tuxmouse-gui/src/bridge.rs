@@ -152,6 +152,10 @@ pub mod qobject {
         fn set_effect_param(self: Pin<&mut Backend>, name: &QString, value: i32);
         #[qinvokable]
         fn set_effect_color(self: Pin<&mut Backend>, index: i32, color: &QString);
+        #[qinvokable]
+        fn add_effect_color(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn remove_effect_color(self: Pin<&mut Backend>, index: i32);
         /// LED colours of the preview at time `t` (JSON).
         #[qinvokable]
         fn led_frame(self: &Backend, t: f64) -> QString;
@@ -777,12 +781,18 @@ impl qobject::Backend {
     // ---- buttons ----
 
     fn set_action(mut self: Pin<&mut Self>, slot: usize, action: ButtonAction) {
+        let model = self.model();
+        let assignable = |i: usize| {
+            model
+                .and_then(|m| m.buttons.get(i))
+                .is_none_or(|b| b.assignable)
+        };
         let refused = self
             .ctl
             .s
             .working
             .as_ref()
-            .is_some_and(|c| action::removes_last_left(c, slot, &action));
+            .is_some_and(|c| action::removes_last_left(c, slot, &action, assignable));
         if refused {
             self.as_mut()
                 .ctl()
@@ -1001,7 +1011,20 @@ impl qobject::Backend {
         let (Some(i), Some(rgb)) = (idx(index), view::parse_hex(&String::from(color))) else {
             return;
         };
-        self.edit(|c| edits::set_effect_color(c, i, rgb));
+        let Some(m) = self.model() else { return };
+        self.edit(|c| edits::set_effect_color(c, m, i, rgb));
+    }
+
+    pub fn add_effect_color(self: Pin<&mut Self>) {
+        let Some(m) = self.model() else { return };
+        self.edit(|c| edits::add_effect_color(c, m));
+    }
+
+    pub fn remove_effect_color(self: Pin<&mut Self>, index: i32) {
+        let (Some(i), Some(m)) = (idx(index), self.model()) else {
+            return;
+        };
+        self.edit(|c| edits::remove_effect_color(c, m, i));
     }
 
     pub fn led_frame(&self, t: f64) -> QString {

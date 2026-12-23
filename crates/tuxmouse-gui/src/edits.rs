@@ -141,13 +141,50 @@ pub fn set_effect_param(c: &mut DeviceConfig, m: &ModelInfo, name: &str, v: i32)
     }
 }
 
-/// Sets colour `i` of the active effect (grows the list with white).
-pub fn set_effect_color(c: &mut DeviceConfig, i: usize, rgb: Rgb) -> bool {
+/// Sets colour `i` of the active effect (grows the list with white, up to the model's limit).
+pub fn set_effect_color(c: &mut DeviceConfig, m: &ModelInfo, i: usize, rgb: Rgb) -> bool {
+    if m.effect_caps(c.lighting.effect)
+        .is_none_or(|caps| i >= caps.colors)
+    {
+        return false;
+    }
     let p = params(c);
     if p.colors.len() <= i {
         p.colors.resize(i + 1, Rgb::new(255, 255, 255));
     }
     set(&mut p.colors[i], rgb)
+}
+
+/// Appends a colour not yet in the list (effects with a variable number of colours).
+pub fn add_effect_color(c: &mut DeviceConfig, m: &ModelInfo) -> bool {
+    let e = c.lighting.effect;
+    let Some(caps) = m.effect_caps(e).filter(|caps| caps.variable_colors) else {
+        return false;
+    };
+    let have = c.lighting.params.get(&e).map_or(&[][..], |p| &p.colors);
+    if have.len() >= caps.colors {
+        return false;
+    }
+    let color = NEW_COLORS
+        .into_iter()
+        .find(|n| !have.contains(n))
+        .unwrap_or(NEW_COLORS[have.len() % NEW_COLORS.len()]);
+    params(c).colors.push(color);
+    true
+}
+
+/// Removes colour `i`; the last one stays.
+pub fn remove_effect_color(c: &mut DeviceConfig, m: &ModelInfo, i: usize) -> bool {
+    let e = c.lighting.effect;
+    let removable = m.effect_caps(e).is_some_and(|caps| caps.variable_colors)
+        && c.lighting
+            .params
+            .get(&e)
+            .is_some_and(|p| p.colors.len() > 1 && i < p.colors.len());
+    if removable {
+        params(c).colors.remove(i);
+    }
+    removable
 }
 
 // ---------------------------------------------------------------------------
@@ -293,8 +330,38 @@ mod tests {
         assert!(set_effect(&mut c, &fake::M811, LightingEffect::Steady));
         assert!(set_effect_param(&mut c, &fake::M811, "speed", 99));
         assert_eq!(c.lighting.params[&LightingEffect::Steady].speed, 4);
-        assert!(set_effect_color(&mut c, 0, Rgb::new(0, 0, 255)));
-        assert!(!set_effect_color(&mut c, 0, Rgb::new(0, 0, 255)));
+        let blue = Rgb::new(0, 0, 255);
+        assert!(set_effect_color(&mut c, &fake::M811, 0, blue));
+        assert!(!set_effect_color(&mut c, &fake::M811, 0, blue));
+        assert!(!set_effect_color(&mut c, &fake::M811, 1, blue), "one only");
+        assert_eq!(c.lighting.params[&LightingEffect::Steady].colors, [blue]);
+        let before = c.clone();
+        assert!(!add_effect_color(&mut c, &fake::M811));
+        assert!(!remove_effect_color(&mut c, &fake::M811, 0));
+        assert_eq!(c, before);
+    }
+
+    #[test]
+    fn adding_and_removing_colours_respects_limits() {
+        let m = &fake::M811;
+        let e = LightingEffect::Breathing;
+        let mut c = cfg();
+        assert!(set_effect(&mut c, m, e));
+        let count = |c: &DeviceConfig| c.lighting.params[&e].colors.len();
+        assert_eq!(count(&c), 7);
+        assert!(!add_effect_color(&mut c, m), "full");
+        assert!(!set_effect_color(&mut c, m, 7, Rgb::new(1, 2, 3)));
+        assert!(!remove_effect_color(&mut c, m, 7));
+        while count(&c) > 1 {
+            assert!(remove_effect_color(&mut c, m, 0));
+        }
+        assert!(!remove_effect_color(&mut c, m, 0), "last colour stays");
+        let only = c.lighting.params[&e].colors[0];
+        assert!(add_effect_color(&mut c, m));
+        assert_eq!(count(&c), 2);
+        assert_ne!(c.lighting.params[&e].colors[1], only);
+        while add_effect_color(&mut c, m) {}
+        assert_eq!(count(&c), 7);
     }
 
     #[test]

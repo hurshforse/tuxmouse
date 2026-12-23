@@ -102,7 +102,13 @@ pub fn default_for(cat: Cat) -> Option<ButtonAction> {
 }
 
 /// `true` if replacing button `slot` with `new` would leave no left click.
-pub fn removes_last_left(cfg: &DeviceConfig, slot: usize, new: &ButtonAction) -> bool {
+/// `assignable` excludes slots that are not buttons (the mode switch).
+pub fn removes_last_left(
+    cfg: &DeviceConfig,
+    slot: usize,
+    new: &ButtonAction,
+    assignable: impl Fn(usize) -> bool,
+) -> bool {
     let left = ButtonAction::Mouse(MouseButton::Left);
     *new != left
         && cfg.buttons.get(slot) == Some(&left)
@@ -110,7 +116,7 @@ pub fn removes_last_left(cfg: &DeviceConfig, slot: usize, new: &ButtonAction) ->
             .buttons
             .iter()
             .enumerate()
-            .any(|(i, b)| i != slot && *b == left)
+            .any(|(i, b)| i != slot && assignable(i) && *b == left)
 }
 
 /// Options of the "Button" combo for the Mouse category.
@@ -407,16 +413,20 @@ mod tests {
     #[test]
     fn last_left_click_is_protected() {
         let cfg = fake::default_config(&fake::M811);
-        assert!(removes_last_left(&cfg, 0, &ButtonAction::Disabled));
-        assert!(!removes_last_left(&cfg, 1, &ButtonAction::Disabled));
+        let all = |_| true;
+        assert!(removes_last_left(&cfg, 0, &ButtonAction::Disabled, all));
+        assert!(!removes_last_left(&cfg, 1, &ButtonAction::Disabled, all));
         assert!(!removes_last_left(
             &cfg,
             0,
-            &ButtonAction::Mouse(MouseButton::Left)
+            &ButtonAction::Mouse(MouseButton::Left),
+            all
         ));
         let mut two = cfg.clone();
         two.buttons[3] = ButtonAction::Mouse(MouseButton::Left);
-        assert!(!removes_last_left(&two, 0, &ButtonAction::Disabled));
+        assert!(!removes_last_left(&two, 0, &ButtonAction::Disabled, all));
+        // A left click on the mode switch does not count.
+        assert!(removes_last_left(&two, 0, &ButtonAction::Disabled, |i| i != 3));
     }
 
     #[test]

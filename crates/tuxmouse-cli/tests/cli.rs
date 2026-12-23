@@ -60,6 +60,14 @@ fn dump_text_and_json() {
         "{}",
         o.stdout
     );
+    // The mode switch is not listed; the other buttons keep their numbers.
+    assert!(
+        !o.stdout.contains("Mode switch")
+            && !o.stdout.contains("\n   8  ")
+            && o.stdout.contains("\n   9  Side key 1"),
+        "{}",
+        o.stdout
+    );
     let j = ctl(&["dump", "--json"]);
     assert!(j.ok, "{}", j.stderr);
     let v: serde_json::Value = serde_json::from_str(&j.stdout).unwrap();
@@ -120,14 +128,12 @@ fn set_lighting() {
     );
     let steady = ctl(&["set", "lighting", "steady", "--color", "orange", "--yes"]);
     assert!(steady.ok, "{}", steady.stderr);
-    let bad = ctl(&["set", "lighting", "steady", "--color", "#123456", "--yes"]);
+    let custom = ctl(&["set", "lighting", "steady", "--color", "#ff286e", "--yes"]);
     assert!(
-        !bad.ok
-            && bad
-                .stderr
-                .contains("red, green, blue, yellow, cyan, orange, magenta"),
-        "{}",
-        bad.stderr
+        custom.ok && custom.stdout.contains("#ff286e"),
+        "{}{}",
+        custom.stdout,
+        custom.stderr
     );
     let wave = ctl(&["set", "lighting", "wave", "--yes"]);
     assert!(
@@ -156,6 +162,14 @@ fn set_button() {
                 .contains("At least one button must be configured as click!")
     );
     assert!(!ctl(&["set", "button", "nosuch", "left", "--yes"]).ok);
+    for slot in ["8", "toprear", "mode"] {
+        let o = ctl(&["set", "button", slot, "disable", "--yes"]);
+        assert!(
+            !o.ok && o.stderr.contains("power/Eco switch"),
+            "{slot}: {}",
+            o.stderr
+        );
+    }
 }
 
 #[test]
@@ -182,6 +196,15 @@ fn export_then_import() {
     let i = ctl(&["import", f.to_str().unwrap(), "--yes"]);
     assert!(i.ok, "{}", i.stderr);
     assert!(i.stdout.contains("125 Hz -> 500 Hz"), "{}", i.stdout);
+    // An old profile with something else on the mode switch leaves it alone.
+    let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let slot = &mut old["config"]["buttons"][7];
+    assert_ne!(*slot, "Disabled");
+    *slot = "Disabled".into();
+    std::fs::write(&f, old.to_string()).unwrap();
+    let i = ctl(&["import", f.to_str().unwrap(), "--yes"]);
+    assert!(i.ok, "{}", i.stderr);
+    assert!(i.stdout.contains("No changes"), "{}", i.stdout);
     std::fs::write(&f, "garbage").unwrap();
     assert!(!ctl(&["import", f.to_str().unwrap(), "--yes"]).ok);
     let _ = std::fs::remove_file(&f);

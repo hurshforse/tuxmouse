@@ -6,9 +6,7 @@
 //! changed (decoded value differs from the decoded value of the raw block).
 //! The only unconditional writes are the vendor app's write-time markers.
 
-use super::info::{
-    BUTTON_COUNT, M811, MAX_MACROS, STEADY_MAGENTA_WIRE_INDEX, STEADY_PALETTE, STEADY_PALETTE_NAMES,
-};
+use super::info::{BUTTON_COUNT, M811, MAX_MACROS};
 use crate::HalError;
 use std::collections::BTreeMap;
 use tuxmouse_core::keys::{media_from_linux_usage, media_linux_usage};
@@ -230,42 +228,11 @@ fn decode_lighting(raw: &[u8]) -> Lighting {
     }
 }
 
-/// Colour shown for a Steady preset index. Index 7 was observed to render magenta; other
-/// out-of-range indices have unknown meaning and display as the first preset (they are
-/// preserved on the wire unless the user picks a colour).
-fn steady_color(idx: u8) -> Rgb {
-    let pal = &STEADY_PALETTE;
-    match usize::from(idx) {
-        i if i < pal.len() => pal[i],
-        7 => pal[6],
-        _ => pal[0],
-    }
-}
-
-fn steady_index(c: Rgb) -> Result<u8, HalError> {
-    STEADY_PALETTE
-        .iter()
-        .position(|p| *p == c)
-        .map(|i| {
-            // Magenta is palette entry 6 but is written as the hardware-verified index 7.
-            if i == 6 {
-                STEADY_MAGENTA_WIRE_INDEX
-            } else {
-                i as u8
-            }
-        })
-        .ok_or_else(|| {
-            invalid(format!(
-                "Steady colour {} is not a preset; the mouse only supports: {}",
-                c.to_hex(),
-                STEADY_PALETTE
-                    .iter()
-                    .zip(STEADY_PALETTE_NAMES)
-                    .map(|(c, n)| format!("{n} ({})", c.to_hex()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        })
+/// Steady's colour: the entry of the RGB list at 0x5e picked by the low nibble of 0x40.
+/// Index 0 with any RGB is hardware-verified; higher indices are read from the same list,
+/// capped at its seventh entry.
+fn steady_color(raw: &[u8]) -> Rgb {
+    rgb_at(raw, 0x5e + 3 * usize::from(raw[0x40] & 0x0f).min(6))
 }
 
 fn nib(b: u8) -> (u8, u8) {
@@ -284,7 +251,7 @@ fn decode_params(raw: &[u8], e: LightingEffect) -> EffectParams {
         }
         Steady => {
             p.brightness = raw[0x40] >> 4;
-            p.colors = vec![steady_color(raw[0x40] & 0x0f)];
+            p.colors = vec![steady_color(raw)];
         }
         Breathing => {
             let (b, s) = nib(raw[0x44]);
@@ -295,11 +262,11 @@ fn decode_params(raw: &[u8], e: LightingEffect) -> EffectParams {
         }
         ColorfulTail => p.speed = raw[0x5b] & 0x0f,
         Neon => p.speed = raw[0x5c] & 0x0f,
-        ColorfulSteady => p.colors = (0..5).map(|i| rgb_at(raw, 0x5e + 3 * i)).collect(),
         Flicker => p.colors = (0..2).map(|i| rgb_at(raw, 0x7d + 3 * i)).collect(),
         StarsTwinkle => p.speed = raw[0x83] & 0x0f,
         Wave => p.speed = raw[0x84] & 0x0f,
-        Off => {}
+        // Colorful Steady draws nothing and is not offered.
+        ColorfulSteady | Off => {}
     }
     p
 }
@@ -475,12 +442,14 @@ fn patch_params(out: &mut [u8], e: LightingEffect, p: &EffectParams) -> Result<(
             out[0x3f] = u8::from(p.reverse);
         }
         Steady => {
-            // Byte 0x40: high nibble brightness, low nibble preset colour index.
-            // Bytes 0x41..0x43 are ignored by the firmware and never written. An unchanged
-            // colour keeps the stored nibble (it may be an index we cannot produce).
+            // Byte 0x40: high nibble brightness, low nibble colour-list index. Bytes
+            // 0x41..0x43 are ignored by the firmware and never written. An unchanged
+            // colour leaves the index and the list alone; a new one goes into entry 0.
+            let changed = p.colors[0] != steady_color(out);
             out[0x40] = (out[0x40] & 0x0f) | (p.brightness << 4);
-            if p.colors[0] != steady_color(out[0x40] & 0x0f) {
-                out[0x40] = (out[0x40] & 0xf0) | steady_index(p.colors[0])?;
+            if changed {
+                out[0x40] &= 0xf0;
+                put_rgb(out, 0x5e, p.colors[0]);
             }
         }
         Breathing => {
@@ -492,11 +461,6 @@ fn patch_params(out: &mut [u8], e: LightingEffect, p: &EffectParams) -> Result<(
         }
         ColorfulTail => out[0x5b] = (out[0x5b] & 0xf0) | p.speed,
         Neon => out[0x5c] = (out[0x5c] & 0xf0) | p.speed,
-        ColorfulSteady => {
-            for (i, c) in p.colors.iter().enumerate() {
-                put_rgb(out, 0x5e + 3 * i, *c);
-            }
-        }
         Flicker => {
             for (i, c) in p.colors.iter().enumerate() {
                 put_rgb(out, 0x7d + 3 * i, *c);
@@ -504,7 +468,7 @@ fn patch_params(out: &mut [u8], e: LightingEffect, p: &EffectParams) -> Result<(
         }
         StarsTwinkle => out[0x83] = (out[0x83] & 0xf0) | p.speed,
         Wave => out[0x84] = (out[0x84] & 0xf0) | p.speed,
-        Off => {}
+        ColorfulSteady | Off => {}
     }
     Ok(())
 }
@@ -513,14 +477,14 @@ fn patch_params(out: &mut [u8], e: LightingEffect, p: &EffectParams) -> Result<(
 // Button matrix
 // ---------------------------------------------------------------------------
 
-/// Factory default of the top rear button (meaning unresolved), always allowed as `Raw`.
+/// Factory content of the mode-switch slot, always allowed as `Raw`.
 const FACTORY_RAW_DEFAULT: [u8; 4] = [0x50, 0x06, 0, 0];
 
 /// Special-function sub-codes under 0x50, CONFIRMED by vendor-app disassembly
 /// (findings 13.2): `50 02` RGB on/off (handled separately as `LightingToggle`),
 /// `50 04` "Polling rate switch", `50 07` "RGB Switch" (lighting effect cycle).
-/// Deliberately NOT listed: `50 06` ("Switch mode", the factory default of the top rear
-/// button) and `50 08`/`50 03`/`50 05` (no matching `SpecialFunction`); they stay `Raw`.
+/// Deliberately NOT listed: `50 06` ("Switch mode", the slot of the underside
+/// Off/On/Eco switch) and `50 08`/`50 03`/`50 05` (no matching `SpecialFunction`); they stay `Raw`.
 /// `(SpecialFunction, b1)`. Entries here are encoded AND decoded.
 pub const SPECIAL_0X50_TABLE: &[(SpecialFunction, u8)] = &[
     (SpecialFunction::PollingRateCycle, 0x04),

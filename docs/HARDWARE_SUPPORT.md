@@ -39,7 +39,7 @@ Feature rows use the `ModelInfo` statuses. The sub-rows give the evidence behind
 | DPI stages and DPI stage colours | Hardware verified | Stage 1 changed 1000 → 400 → 1000 DPI and the cursor speed changed. The wheel LED follows the active stage colour |
 | Polling rate | Hardware verified | Report interval measured at 125 Hz, 1000 Hz and back to 125 Hz. The 250 Hz and 500 Hz codes are from the vendor configuration and are not yet measured |
 | Button mapping | Hardware verified | Keyboard keys (side key remapped to a digit and restored); mouse buttons (middle click); DPI+ through the GUI; media keys on the keyboard path (Volume down, see below) |
-| Lighting | Hardware verified | Mode switch of Off, Colorful Streaming, Steady, Breathing, Neon and Flicker set and checked on hardware (the parameters are listed below) |
+| Lighting | Hardware verified | Mode switch of Off, Colorful Streaming, Steady, Breathing, Neon and Flicker set and checked on hardware. Steady with a custom RGB colour and Breathing with one custom colour checked on 2026-12-22 (the parameters are listed below) |
 | Factory reset | Implemented | Not tested on hardware |
 | Profile import and export | Implemented | Host-side file format; not tested on hardware |
 | Onboard macros | Experimental | Layout is not hardware-verified. Read back before writing |
@@ -51,20 +51,26 @@ Feature rows use the `ModelInfo` statuses. The sub-rows give the evidence behind
 |---|---|---|
 | Off | Hardware verified | Mode byte set and checked on hardware |
 | Colorful Streaming | Implemented | Mode switch renders on hardware. Speed and brightness not individually tested |
-| Steady (7 preset colours) | Implemented | Preset indices 0, 1, 5 and 7 verified (7 is magenta). Indices 2, 3, 4 and 6 are not tested (see below) |
-| Breathing | Implemented | Mode switch renders on hardware. Speed and colour list not individually tested |
+| Steady (any RGB colour) | Hardware verified | Any RGB colour written to list entry 0 at `0x5e` was shown (pink, and yellow from a stored colour). Brightness 4 and 1 checked. The other list entries are inferred, not tested (see below) |
+| Breathing | Implemented | One custom colour (violet) verified. Several colours, speed and brightness not individually tested |
 | Neon | Implemented | Mode switch renders on hardware. Speed not individually tested |
 | Flicker | Implemented | Mode switch renders on hardware. Colours not individually tested |
-| Colorful Steady | Not offered in the app | Renders a single-colour gradient on hardware. `tuxmousectl` refuses it, even with `--experimental` |
+| Colorful Steady | Not offered in the app | Draws nothing on hardware. `tuxmousectl` refuses it, even with `--experimental` |
 | Colorful Tail, Stars Twinkle, Wave | Unsupported | The firmware lights nothing for these modes |
 
-The Steady effect's brightness nibble was observed only at 4. Other brightness values are not tested.
+Steady brightness was checked at 4 and 1. Other values are not tested.
 
 ## Known limits
 
-* Steady offers seven preset colours only. Magenta is written as preset index 7, the value observed on
-  hardware. Index 6 is untested and never written (see [PROTOCOL.md](PROTOCOL.md#63-steady-colour-palette)).
-  Blue, yellow and cyan are untested.
+* Steady takes one colour, and the app offers a few quick picks plus a custom colour. Writing a custom
+  colour overwrites the first entry of the mouse's colour list (the default red). Other entries are not
+  touched. The layout of the other entries is not yet tested (see [PROTOCOL.md](PROTOCOL.md#63-steady-colour)).
+* The body lights (side keys, logo and rear strip) cannot be given separate colours. A colour you choose
+  applies to all of them. Colorful Streaming draws its own rainbow. The wheel shows the active DPI stage colour.
+* Eco, the underside switch position, turns all lights off. This is not a lighting setting. Set the
+  switch to On to see your lighting.
+* The underside Off / On / Eco switch is not a button. TuxMouse does not list it, and it cannot be
+  reassigned.
 * Media keys: keys sent as keyboard usages work on Linux. Volume down has been verified on hardware. Other
   keyboard-path usages follow the usage table and are not each tested. Media player, Email, My computer and
   Web favorites are sent as a consumer-control bitmap that Linux ignores, so they work on Windows only.

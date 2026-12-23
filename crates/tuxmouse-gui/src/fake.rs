@@ -27,6 +27,7 @@ const fn btn(
     ButtonInfo {
         name,
         location,
+        assignable: true,
         default_action,
     }
 }
@@ -53,9 +54,12 @@ static BUTTONS: [ButtonInfo; 16] = [
     btn("DPI −", "Top", || {
         ButtonAction::Special(SpecialFunction::DpiDown)
     }),
-    btn("Top rear button", "Top", || {
-        ButtonAction::Raw([0x50, 0x06, 0, 0])
-    }),
+    ButtonInfo {
+        name: "Mode switch (underside)",
+        location: "Underside",
+        assignable: false,
+        default_action: || ButtonAction::Raw([0x50, 0x06, 0, 0]),
+    },
     btn("Side key 1", "Side grid", || key(0x1e)),
     btn("Side key 2", "Side grid", || key(0x1f)),
     btn("Side key 3", "Side grid", || key(0x20)),

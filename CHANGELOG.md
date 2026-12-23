@@ -6,6 +6,13 @@ All notable changes to TuxMouse are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* Steady takes any RGB colour. The app has quick picks and a **Custom…** colour, and the CLI takes hex colours
+  such as `--color '#ff286e'`.
+* Breathing colours can be added and removed in the app, up to the mouse's limit of seven.
+* A note on the Lighting page says that the lights stay off while the underside switch is on Eco.
+
 ### Changed
 
 * With `TUXMOUSE_SIMULATE=1` set, `tuxmousectl list`, `descriptor` and `probe` refuse to run, as they do with
@@ -13,6 +20,18 @@ All notable changes to TuxMouse are recorded here. The format follows
 * The message for an unexpected reply from the mouse no longer claims that nothing was changed.
 * `tuxmousectl set lighting --help` no longer lists `colorfulsteady`, which this model refuses. Lighting effects
   the model does not offer are refused with a plain message.
+* Steady colour is read and written as an RGB value from the mouse's colour list. Brightness changes do not
+  touch the colour. Profiles saved with a preset Steady colour still load and apply.
+* Lighting colours that are not in the old preset list are no longer refused. Colour lists are limited only by
+  what the mouse accepts.
+* The mouse's underside power switch (Off / On / Eco) is no longer listed as a button. Its code is kept on every
+  write, and profiles and the CLI cannot change it. The other buttons keep their numbers.
+
+### Removed
+
+* The underside mode switch from the mouse picture and the all-buttons list. The `set button 8`, `toprear` and
+  `mode` CLI forms now refuse with a message that the position is the power and Eco switch and cannot be
+  reassigned.
 
 ### Fixed
 

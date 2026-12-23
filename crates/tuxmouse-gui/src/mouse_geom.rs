@@ -1,5 +1,5 @@
 //! Geometry of the Redragon M811 illustration: the single source of truth
-//! for both views (outlines, decorations and the 16 button hotspots), in
+//! for both views (outlines, decorations and the 15 button hotspots), in
 //! design units of 100 x 140 per view. QML draws it with QtQuick.Shapes from
 //! the SVG path strings produced here ([`illustration_json`]) and hit-tests
 //! each hotspot on its own fill; [`hit`] mirrors that test for unit tests.
@@ -88,8 +88,6 @@ pub struct Hotspot {
     /// Short label for lists ("L", "1", "+", ...).
     pub badge: &'static str,
     pub shape: Shape,
-    /// Drawn outside the body (the underside Mode button).
-    pub detached: bool,
 }
 
 fn hs(slot: usize, view: View, badge: &'static str, shape: Shape) -> Hotspot {
@@ -98,7 +96,6 @@ fn hs(slot: usize, view: View, badge: &'static str, shape: Shape) -> Hotspot {
         view,
         badge,
         shape,
-        detached: false,
     }
 }
 
@@ -129,7 +126,7 @@ pub fn grid_rect(n: usize) -> Shape {
     Shape::Rect(x0, y0, x0 + GRID_W, y1, 1.6)
 }
 
-/// All 16 hotspots (exactly one per slot).
+/// One hotspot per button. Slot 7 has none: it is the underside Off/On/Eco switch.
 pub fn hotspots() -> Vec<Hotspot> {
     use View::*;
     let mut v = vec![
@@ -203,10 +200,6 @@ pub fn hotspots() -> Vec<Hotspot> {
         ),
         hs(5, Top, "+", Shape::Rect(52.8, 31.7, 60.1, 42.8, 1.4)),
         hs(6, Top, "−", Shape::Rect(52.8, 44.0, 60.1, 55.7, 1.4)),
-        Hotspot {
-            detached: true,
-            ..hs(7, Top, "M", Shape::Rect(2.0, 126.0, 22.0, 135.0, 2.5))
-        },
     ];
     for n in 1..=8 {
         v.push(hs(grid_slot(n), Side, GRID_BADGES[n - 1], grid_rect(n)));
@@ -308,10 +301,7 @@ fn decorations() -> Vec<(View, &'static str, String)> {
         (Side,"emblem",DRAGON.into()),
     ];
     // Reuse the hit paths for the molded button faces.
-    for h in hotspots()
-        .into_iter()
-        .filter(|h| !h.detached && h.slot != 2)
-    {
+    for h in hotspots().into_iter().filter(|h| h.slot != 2) {
         d.push((
             h.view,
             if h.slot < 2 { "panel" } else { "cap" },
@@ -361,7 +351,6 @@ fn labels() -> Vec<(View, f64, f64, &'static str, &'static str)> {
     let mut v = vec![
         (View::Top, 56.45, 37.25, "+", "dpi"),
         (View::Top, 56.45, 49.85, "−", "dpi"),
-        (View::Top, 12.0, 130.5, "Mode", "chip"),
     ];
     for n in 1..=8 {
         let (cx, cy) = grid_rect(n).centroid();
@@ -404,7 +393,6 @@ pub fn illustration_json() -> Value {
                     "path": h.shape.svg(),
                     "cx": cx,
                     "cy": cy,
-                    "detached": h.detached,
                 })
             })
             .collect::<Vec<_>>(),
@@ -440,16 +428,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_slot_has_exactly_one_hotspot() {
+    fn every_button_has_exactly_one_hotspot() {
         let hs = hotspots();
         for slot in 0..16 {
             assert_eq!(
                 hs.iter().filter(|h| h.slot == slot).count(),
-                1,
+                usize::from(slot != 7),
                 "slot {slot}"
             );
         }
-        assert_eq!(hs.len(), 16);
+        assert_eq!(hs.len(), 15);
     }
 
     #[test]
@@ -495,7 +483,7 @@ mod tests {
         assert_eq!(hit(View::Top, (56.6, 20.0)), Some(2));
         assert_eq!(hit(View::Top, (56.5, 37.0)), Some(5));
         assert_eq!(hit(View::Top, (56.5, 50.0)), Some(6));
-        assert_eq!(hit(View::Top, (12.0, 130.0)), Some(7));
+        assert_eq!(hit(View::Top, (12.0, 130.0)), None);
         assert_eq!(
             hit(View::Top, (54.0, 107.0)),
             None,
@@ -518,7 +506,7 @@ mod tests {
             assert!(o.starts_with("M ") && o.ends_with('Z'), "{o}");
             assert!(!o.contains("NaN"));
         }
-        assert_eq!(j["hotspots"].as_array().unwrap().len(), 16);
+        assert_eq!(j["hotspots"].as_array().unwrap().len(), 15);
         assert_eq!(badge(9), "2");
         assert_eq!(badge(99), "?");
         assert_eq!(f(1.50), "1.5");

@@ -187,7 +187,7 @@ fn full_edit_roundtrip() {
         .get_mut(&LightingEffect::Breathing)
         .unwrap()
         .speed = 3;
-    cfg.buttons[7] = ButtonAction::Special(SpecialFunction::DpiCycle);
+    cfg.buttons[8] = ButtonAction::Special(SpecialFunction::DpiCycle);
     d.write_config(&cfg).unwrap();
     assert_eq!(d.read_config().unwrap(), cfg);
 }
@@ -715,10 +715,55 @@ fn steady_orange_general_write_exact_frame() {
     assert_eq!(writes.len(), 1);
     let mut payload = hex(include_str!("fixtures/m811_002f_general.hex"))[8..].to_vec();
     payload[0x3d] = 2;
-    payload[0x40] = 0x25; // brightness 2, preset index 5 (orange)
+    payload[0x40] = 0x20; // brightness 2, list entry 0
+    payload[0x5e..0x61].copy_from_slice(&[0xff, 0x80, 0x00]);
     payload[0x90] = 0xA5;
     let mut expected = vec![0u8; 520];
     expected[..8].copy_from_slice(&[0x08, 0x21, 0x00, 0x92, 0, 0, 0, 0]);
     expected[8..8 + 146].copy_from_slice(&payload);
     assert_eq!(writes[0], expected);
+}
+
+#[test]
+fn unchanged_custom_steady_writes_nothing() {
+    let (mut d, log) = driver(0x2f);
+    let mut cfg = d.read_config().unwrap();
+    cfg.lighting.effect = LightingEffect::Steady;
+    cfg.lighting
+        .params
+        .get_mut(&LightingEffect::Steady)
+        .unwrap()
+        .colors = vec![Rgb::new(0xff, 0x28, 0x6e)];
+    d.write_config(&cfg).unwrap();
+    let back = d.read_config().unwrap();
+    assert_eq!(back.lighting, cfg.lighting);
+    log.lock().unwrap().clear();
+    d.write_config(&back).unwrap();
+    assert!(
+        outs(&log).iter().all(|f| f[0] == 5),
+        "no report-8 frames expected"
+    );
+}
+
+#[test]
+fn mode_switch_slot_is_never_written() {
+    for with_base in [true, false] {
+        let (mut d, mut log) = driver(0x2f);
+        let device = d.read_config().unwrap();
+        if !with_base {
+            (d, log) = driver(0x2f);
+        }
+        let mut cfg = device.clone();
+        cfg.buttons[7] = ButtonAction::Disabled;
+        d.write_config(&cfg).unwrap();
+        assert!(
+            outs(&log).iter().all(|f| f[0] != 8),
+            "with_base {with_base}: a data write was sent"
+        );
+        cfg.buttons[8] = ButtonAction::Disabled;
+        d.write_config(&cfg).unwrap();
+        let back = d.read_config().unwrap();
+        assert_eq!(back.buttons[7], device.buttons[7], "with_base {with_base}");
+        assert_eq!(back.buttons[8], ButtonAction::Disabled);
+    }
 }

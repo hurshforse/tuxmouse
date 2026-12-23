@@ -159,23 +159,22 @@ pub fn validate_against(
                 ),
             ));
         }
-        if !caps.palette.is_empty() {
-            for c in &p.colors {
-                if !caps.palette.contains(c) {
-                    v.push(issue(
-                        format!("lighting.params.{label}.colors"),
-                        format!(
-                            "{label}: colour {} is not available; this effect only supports: {}.",
-                            c.to_hex(),
-                            caps.palette
-                                .iter()
-                                .map(|c| c.to_hex())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                    ));
-                }
-            }
+        // Too few colours is refused by the driver only when it has to write the effect:
+        // parameters already on the device must not block unrelated edits.
+        let (too_few, needs) = if caps.variable_colors {
+            (p.colors.is_empty(), "at least 1".to_string())
+        } else {
+            (p.colors.len() < caps.colors, caps.colors.to_string())
+        };
+        if caps.colors > 0 && too_few && base.and_then(|b| b.lighting.params.get(effect)) != Some(p)
+        {
+            v.push(issue(
+                format!("lighting.params.{label}.colors"),
+                format!(
+                    "{label}: {} colour(s) given but the effect needs {needs}.",
+                    p.colors.len()
+                ),
+            ));
         }
     }
 
@@ -190,9 +189,15 @@ pub fn validate_against(
             ),
         ));
     }
+    // A non-assignable slot is not a button: it cannot supply the left click and
+    // whatever it holds is not the user's to fix.
+    let assignable = |i: usize| model.buttons.get(i).is_none_or(|b| b.assignable);
+    let left = ButtonAction::Mouse(MouseButton::Left);
     if !cfg
         .buttons
-        .contains(&ButtonAction::Mouse(MouseButton::Left))
+        .iter()
+        .enumerate()
+        .any(|(i, b)| assignable(i) && *b == left)
     {
         v.push(issue(
             "buttons",
@@ -200,6 +205,9 @@ pub fn validate_against(
         ));
     }
     for (i, b) in cfg.buttons.iter().enumerate() {
+        if !assignable(i) {
+            continue;
+        }
         let name = model.buttons.get(i).map(|b| b.name).unwrap_or("button");
         match b {
             ButtonAction::Macro { slot, repeat } => {
@@ -287,21 +295,24 @@ mod tests {
         ButtonInfo {
             name: "Left",
             location: "Top",
+            assignable: true,
             default_action: left,
         },
         ButtonInfo {
             name: "Right",
             location: "Top",
+            assignable: true,
             default_action: left,
         },
         ButtonInfo {
             name: "Extra",
             location: "Side",
+            assignable: true,
             default_action: left,
         },
     ];
     static RATES: [PollingRate; 2] = [PollingRate::Hz125, PollingRate::Hz1000];
-    static PALETTE: [Rgb; 2] = [Rgb::new(255, 0, 16), Rgb::new(0, 255, 0)];
+    static PRESETS: [Rgb; 2] = [Rgb::new(255, 0, 16), Rgb::new(0, 255, 0)];
     static EFFECTS: [EffectCaps; 2] = [
         EffectCaps {
             effect: LightingEffect::Steady,
@@ -309,7 +320,8 @@ mod tests {
             brightness: true,
             direction: false,
             colors: 1,
-            palette: &PALETTE,
+            presets: &PRESETS,
+            variable_colors: false,
             status: crate::caps::FeatureStatus::HardwareVerified,
         },
         EffectCaps {
@@ -318,7 +330,8 @@ mod tests {
             brightness: true,
             direction: false,
             colors: 7,
-            palette: &[],
+            presets: &[],
+            variable_colors: true,
             status: crate::caps::FeatureStatus::Implemented,
         },
     ];
@@ -375,23 +388,46 @@ mod tests {
     }
 
     #[test]
-    fn palette_colours_must_be_members() {
+    fn presets_do_not_restrict_colours() {
         let mut c = good();
         c.lighting
             .params
             .get_mut(&LightingEffect::Steady)
             .unwrap()
             .colors = vec![Rgb::new(1, 2, 3)];
-        assert_eq!(
-            fields(validate(&c, &model())),
-            ["lighting.params.Steady.colors"]
-        );
+        assert_eq!(validate(&c, &model()), Ok(()));
+    }
+
+    #[test]
+    fn colour_counts() {
+        for (effect, bad, field) in [
+            (LightingEffect::Steady, 0, "lighting.params.Steady.colors"),
+            (LightingEffect::Steady, 2, "lighting.params.Steady.colors"),
+            (
+                LightingEffect::Breathing,
+                0,
+                "lighting.params.Breathing.colors",
+            ),
+            (
+                LightingEffect::Breathing,
+                8,
+                "lighting.params.Breathing.colors",
+            ),
+        ] {
+            let mut c = good();
+            c.lighting.params.entry(effect).or_default().colors = vec![Rgb::new(1, 2, 3); bad];
+            assert_eq!(fields(validate(&c, &model())), [field], "{effect:?} {bad}");
+        }
+        // An empty list already on the device must not block unrelated edits.
+        let mut c = good();
         c.lighting
             .params
-            .get_mut(&LightingEffect::Steady)
-            .unwrap()
-            .colors = vec![Rgb::new(0, 255, 0)];
-        assert_eq!(validate(&c, &model()), Ok(()));
+            .entry(LightingEffect::Breathing)
+            .or_default()
+            .colors = vec![];
+        let base = c.clone();
+        c.polling_rate = PollingRate::Hz125;
+        assert_eq!(validate_against(&c, &model(), true, Some(&base)), Ok(()));
     }
 
     #[test]
@@ -596,5 +632,52 @@ mod tests {
             fields(validate(&c, &model())),
             ["dpi.current", "buttons[1]"]
         );
+    }
+
+    #[test]
+    fn non_assignable_slots_are_left_alone() {
+        static FIXED: [ButtonInfo; 3] = [
+            ButtonInfo {
+                name: "Left",
+                location: "Top",
+                assignable: true,
+                default_action: left,
+            },
+            ButtonInfo {
+                name: "Right",
+                location: "Top",
+                assignable: true,
+                default_action: left,
+            },
+            ButtonInfo {
+                name: "Switch",
+                location: "Underside",
+                assignable: false,
+                default_action: left,
+            },
+        ];
+        let mut m = model();
+        m.buttons = &FIXED;
+        let raw = ButtonAction::Raw([0x50, 0x06, 0, 0]);
+        let device = [left(), left(), raw.clone()];
+        let mut buttons = [raw.clone(), ButtonAction::Disabled, left()];
+        m.keep_fixed_buttons(&mut buttons, &device);
+        assert_eq!(buttons, [raw.clone(), ButtonAction::Disabled, raw]);
+
+        let mut c = sample_config();
+        c.buttons = vec![left(), left(), ButtonAction::Disabled];
+        assert_eq!(validate(&c, &m), Ok(()));
+        // A left click on the switch does not count, and its content is not checked.
+        c.buttons = vec![ButtonAction::Disabled, ButtonAction::Disabled, left()];
+        assert!(fields(validate(&c, &m)).contains(&"buttons".to_string()));
+        c.buttons = vec![
+            left(),
+            left(),
+            ButtonAction::Macro {
+                slot: 19,
+                repeat: MacroRepeat::Times(0),
+            },
+        ];
+        assert_eq!(validate(&c, &m), Ok(()));
     }
 }

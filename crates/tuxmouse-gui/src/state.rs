@@ -275,6 +275,7 @@ impl Controller {
     /// Edits the working copy; `f` returns `false` to signal "no change".
     pub fn edit(&mut self, f: impl FnOnce(&mut DeviceConfig) -> bool) -> bool {
         let changed = self.s.working.as_mut().is_some_and(f);
+        self.keep_fixed_buttons();
         self.changes.working |= changed;
         changed
     }
@@ -282,7 +283,17 @@ impl Controller {
     /// Replaces the working copy wholesale (profile load, revert).
     pub fn set_working(&mut self, cfg: DeviceConfig) {
         self.s.working = Some(cfg);
+        self.keep_fixed_buttons();
         self.changes.working = true;
+    }
+
+    /// Slots that are not buttons follow the device in the working copy, so
+    /// they never count as an edit.
+    fn keep_fixed_buttons(&mut self) {
+        let s = &mut self.s;
+        if let (Some(m), Some(d), Some(w)) = (s.model, &s.device, &mut s.working) {
+            m.keep_fixed_buttons(&mut w.buttons, &d.buttons);
+        }
     }
 
     pub fn revert(&mut self) {
@@ -484,6 +495,8 @@ impl Controller {
                     }
                 }
                 s.device = Some(*cfg);
+                self.keep_fixed_buttons();
+                let s = &mut self.s;
                 if s.link == Link::NoDevice && s.model.is_some() {
                     s.link = Link::Connected;
                 }
@@ -1306,5 +1319,30 @@ mod tests {
         c.update_settings(|s| s.close_to_tray = !s.close_to_tray);
         assert_eq!(c.take_toasts(), vec!["Could not save settings: disk full"]);
         assert!(c.take_changes().settings);
+    }
+
+    #[test]
+    fn an_old_profile_never_changes_the_mode_switch() {
+        use tuxmouse_core::model::ButtonAction;
+        let mut c = ctl_with_default();
+        let p = &mut c.s.profiles[0].config;
+        p.buttons[7] = ButtonAction::Disabled;
+        let old = p.clone();
+        // Default profile on connect.
+        let cfg = connected(&mut c);
+        let fixed = cfg.buttons[7].clone();
+        assert_ne!(fixed, ButtonAction::Disabled);
+        assert_eq!(c.s.working.as_ref().unwrap().buttons[7], fixed);
+        // Loading it by hand.
+        c.revert();
+        c.set_working(old);
+        assert_eq!(c.s.working.as_ref().unwrap().buttons[7], fixed);
+        // Edits of that slot do nothing.
+        c.revert();
+        c.edit(|w| {
+            w.buttons[7] = ButtonAction::Disabled;
+            true
+        });
+        assert!(!c.s.dirty());
     }
 }

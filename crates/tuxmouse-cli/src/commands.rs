@@ -186,6 +186,9 @@ pub fn dump(s: &mut Session, json: bool, out: &mut dyn Write) -> Res {
     writeln!(out, "\nButtons:")?;
     for (i, a) in cfg.buttons.iter().enumerate() {
         let info = s.model.buttons.get(i);
+        if info.is_some_and(|b| !b.assignable) {
+            continue;
+        }
         let default = info.is_some_and(|b| (b.default_action)() == *a);
         writeln!(
             out,
@@ -503,16 +506,6 @@ pub fn set_lighting(
             colors.push(spec::parse_color(c)?);
         }
     }
-    if !caps.palette.is_empty() {
-        for c in &colors {
-            if !caps.palette.contains(c) {
-                return Err(CliError(format!(
-                    "The {name} effect only supports these colors: {}.",
-                    spec::palette_names(caps.palette)
-                )));
-            }
-        }
-    }
     if !colors.is_empty() {
         if caps.colors == 0 {
             return Err(CliError(format!(
@@ -522,6 +515,13 @@ pub fn set_lighting(
         if colors.len() > caps.colors {
             return Err(CliError(format!(
                 "The {name} effect takes at most {} color(s), got {}.",
+                caps.colors,
+                colors.len()
+            )));
+        }
+        if !caps.variable_colors && colors.len() < caps.colors {
+            return Err(CliError(format!(
+                "The {name} effect takes exactly {} colors, got {}.",
                 caps.colors,
                 colors.len()
             )));
@@ -614,7 +614,8 @@ pub fn export(
         )?;
     }
     for (i, a) in profile.config.buttons.iter().enumerate() {
-        if let ButtonAction::Macro { slot, .. } = a
+        if s.model.buttons.get(i).is_some_and(|b| b.assignable)
+            && let ButtonAction::Macro { slot, .. } = a
             && usize::from(*slot) >= profile.config.macros.len()
         {
             writeln!(
@@ -632,10 +633,12 @@ pub fn export(
 pub fn import(s: &mut Session, file: &Path, confirm: Confirm, out: &mut dyn Write) -> Res {
     let text = std::fs::read_to_string(file)
         .map_err(|e| CliError(format!("Cannot read {}: {e}", file.display())))?;
-    let profile = ProfileFile::from_json_for_model(&text, s.model.id)
+    let mut profile = ProfileFile::from_json_for_model(&text, s.model.id)
         .map_err(|e| CliError(format!("{}: {e}", file.display())))?;
     let before = read_cfg(s)?;
     writeln!(out, "Profile \"{}\" from {}", profile.name, file.display())?;
+    s.model
+        .keep_fixed_buttons(&mut profile.config.buttons, &before.buttons);
     commit(s, &before, profile.config, confirm, out)
 }
 
@@ -823,7 +826,7 @@ mod tests {
                 .0
                 .is_err()
         );
-        // Steady takes preset colours, by name or exact hex.
+        // Steady takes any colour, by name or hex.
         fn steady(c: &[String]) -> LightingArgs<'_> {
             LightingArgs {
                 effect: "steady",
@@ -832,25 +835,52 @@ mod tests {
                 colors: c,
             }
         }
-        run(&mut s, |s, w| {
-            set_lighting(s, &steady(&["orange".to_string()]), Confirm::Yes, w)
-        })
-        .0
-        .unwrap();
-        let cfg = s.driver.read_config().unwrap();
-        assert_eq!(cfg.lighting.effect, LightingEffect::Steady);
-        assert_eq!(
-            cfg.lighting.active_params().unwrap().colors,
-            [Rgb::new(255, 128, 0)]
-        );
-        let (r, _) = run(&mut s, |s, w| {
-            set_lighting(s, &steady(&["#123456".to_string()]), Confirm::Yes, w)
-        });
+        for (given, want) in [
+            ("orange", Rgb::new(255, 128, 0)),
+            ("#ff286e", Rgb::new(0xff, 0x28, 0x6e)),
+        ] {
+            run(&mut s, |s, w| {
+                set_lighting(s, &steady(&[given.to_string()]), Confirm::Yes, w)
+            })
+            .0
+            .unwrap();
+            let cfg = s.driver.read_config().unwrap();
+            assert_eq!(cfg.lighting.effect, LightingEffect::Steady);
+            assert_eq!(cfg.lighting.active_params().unwrap().colors, [want]);
+        }
+        // Flicker alternates exactly two colours.
+        let one = LightingArgs {
+            effect: "flicker",
+            speed: None,
+            brightness: None,
+            colors: &["red".to_string()],
+        };
+        let (r, _) = run(&mut s, |s, w| set_lighting(s, &one, Confirm::Yes, w));
         let e = r.unwrap_err().0;
-        assert!(
-            e.contains("red, green, blue, yellow, cyan, orange, magenta"),
-            "{e}"
-        );
+        assert!(e.contains("exactly 2"), "{e}");
+    }
+
+    #[test]
+    fn steady_profile_from_the_old_version_still_applies() {
+        let file = std::env::temp_dir().join(format!("tuxmouse-old-{}.json", std::process::id()));
+        // The old version saved a preset as its RGB value (orange here); the device's own
+        // list holds a different orange, so it goes into entry 0.
+        let mut s = sim();
+        let mut cfg = s.driver.read_config().unwrap();
+        cfg.lighting.effect = LightingEffect::Steady;
+        let p = cfg
+            .lighting
+            .params
+            .get_mut(&LightingEffect::Steady)
+            .unwrap();
+        p.colors = vec![Rgb::new(255, 128, 0)];
+        let old = ProfileFile::new("old", "", s.model.id, cfg.clone());
+        std::fs::write(&file, old.to_json_pretty()).unwrap();
+        run(&mut s, |s, w| import(s, &file, Confirm::Yes, w))
+            .0
+            .unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(s.driver.read_config().unwrap().lighting, cfg.lighting);
     }
 
     #[test]

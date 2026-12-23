@@ -38,15 +38,6 @@ pub fn parse_color(s: &str) -> Result<Rgb, String> {
         .ok_or_else(|| format!("'{s}' is not a colour (use #rrggbb or a name such as red)"))
 }
 
-/// "red, green, ..." for a palette (hex value when a colour has no name).
-pub fn palette_names(palette: &[Rgb]) -> String {
-    palette
-        .iter()
-        .map(|c| c.name().map_or_else(|| c.to_hex(), str::to_string))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub fn parse_dpi_list(s: &str) -> Result<Vec<u32>, String> {
     let mut out = Vec::new();
     for part in s.split(',') {
@@ -120,9 +111,20 @@ fn parse_effect_any(s: &str, model: &ModelInfo) -> Result<LightingEffect, String
 /// Resolves a 1-based slot number or a (partial) button name to a 0-based index.
 pub fn parse_slot(s: &str, model: &ModelInfo) -> Result<usize, String> {
     let n = model.buttons.len();
+    // The mode switch occupies a slot but cannot be reassigned.
+    let assignable = |i: usize| {
+        if model.buttons[i].assignable {
+            Ok(i)
+        } else {
+            Err(format!(
+                "button {} is the power/Eco switch under the mouse; it cannot be reassigned",
+                i + 1
+            ))
+        }
+    };
     if let Ok(num) = s.trim().parse::<usize>() {
         return if (1..=n).contains(&num) {
-            Ok(num - 1)
+            assignable(num - 1)
         } else {
             Err(format!("button number {num} is out of range (1..={n})"))
         };
@@ -152,7 +154,8 @@ pub fn parse_slot(s: &str, model: &ModelInfo) -> Result<usize, String> {
         "middle" | "wheel" | "scroll" => "wheel".into(),
         "dpiup" | "dpiplus" => "dpiplus".into(),
         "dpidown" | "dpiminus" => "dpiminus".into(),
-        "top" => "toprear".into(),
+        // Former name of the mode-switch slot.
+        "top" | "toprear" => "mode".into(),
         other => other.to_string(),
     };
     if want.is_empty() {
@@ -165,7 +168,7 @@ pub fn parse_slot(s: &str, model: &ModelInfo) -> Result<usize, String> {
         (0..n).filter(|i| names[*i].starts_with(&want)).collect()
     };
     match matches.as_slice() {
-        [i] => Ok(*i),
+        [i] => assignable(*i),
         [] => Err(format!("'{s}' is not a button; {}", slot_help(model))),
         many => Err(format!(
             "'{s}' is ambiguous (matches {}); use the button number or a longer name",
@@ -550,10 +553,6 @@ mod tests {
         assert_eq!(parse_color("Orange").unwrap(), Rgb::new(255, 128, 0));
         assert_eq!(parse_color("#00ff00").unwrap(), Rgb::new(0, 255, 0));
         assert!(parse_color("pink").is_err());
-        assert_eq!(
-            palette_names(M811.effect_caps(LightingEffect::Steady).unwrap().palette),
-            "red, green, blue, yellow, cyan, orange, magenta"
-        );
     }
 
     #[test]
@@ -571,7 +570,19 @@ mod tests {
         assert_eq!(parse_slot("dpi-", &M811).unwrap(), 6);
         assert_eq!(parse_slot("side3", &M811).unwrap(), 10);
         assert_eq!(parse_slot("side-key-8", &M811).unwrap(), 15);
-        assert_eq!(parse_slot("toprear", &M811).unwrap(), 7);
+        for name in [
+            "8",
+            "toprear",
+            "top rear button",
+            "mode",
+            "Mode switch (underside)",
+        ] {
+            let e = parse_slot(name, &M811).unwrap_err();
+            assert!(
+                e.contains("power/Eco switch") && e.contains("cannot be reassigned"),
+                "{name}: {e}"
+            );
+        }
         assert!(parse_slot("dpi", &M811).is_err());
         assert!(parse_slot("side", &M811).is_err());
         assert!(parse_slot("banana", &M811).is_err());

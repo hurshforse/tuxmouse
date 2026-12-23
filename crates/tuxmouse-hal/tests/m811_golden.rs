@@ -328,8 +328,9 @@ fn lighting_effect_and_param_edits() {
         vec![Rgb::new(1, 1, 1), Rgb::new(2, 2, 2)];
     let out = encode_general(&raw, rate, &dpi, &l).unwrap();
     assert_eq!(decode(&out).2, l);
-    // brightness 2, preset index 5 (orange); bytes 0x41..0x43 are never written.
-    assert_eq!(out[0x40], 0x25);
+    // brightness 2, orange in list entry 0; bytes 0x41..0x43 are never written.
+    assert_eq!(out[0x40], 0x20);
+    assert_eq!(&out[0x5e..0x61], &[0xff, 0x80, 0]);
     assert_eq!(&out[0x41..0x44], &raw[0x41..0x44]);
     let mut allowed = vec![0x40];
     allowed.extend(0x5e..0x5e + 15);
@@ -361,41 +362,40 @@ fn lighting_effect_and_param_edits() {
 }
 
 #[test]
-fn steady_colour_is_a_preset_index() {
-    let raw = general_raw();
-    let (rate, dpi, light) = decode(&raw);
-    let names = [
-        "red", "green", "blue", "yellow", "cyan", "orange", "magenta",
-    ];
-    for (i, (name, c)) in Rgb::NAMED.iter().enumerate() {
-        assert_eq!(*name, names[i]);
-        let mut l = light.clone();
-        l.params.get_mut(&LightingEffect::Steady).unwrap().colors = vec![*c];
-        let out = encode_general(&raw, rate, &dpi, &l).unwrap();
-        // Magenta is written as index 7, the value verified on hardware (6 is untested).
-        let wire = if *name == "magenta" { 7 } else { i as u8 };
-        assert_eq!(out[0x40], 0x40 | wire, "{name}");
-        assert_eq!(&out[0x41..0x44], &raw[0x41..0x44]);
-        assert_eq!(
-            decode(&out).2.params[&LightingEffect::Steady].colors,
-            vec![*c]
-        );
+fn custom_steady_colour_goes_to_list_entry_zero() {
+    let mut raw = general_raw();
+    raw[0x40] = 0x42; // brightness 4, list entry 2 (blue)
+    let (rate, dpi, mut light) = decode(&raw);
+    let p = light.params.get_mut(&LightingEffect::Steady).unwrap();
+    assert_eq!(p.colors, [Rgb::new(0, 0, 255)]);
+    p.colors = vec![Rgb::new(0xff, 0x28, 0x6e)];
+    let out = encode_general(&raw, rate, &dpi, &light).unwrap();
+    let mut expected = raw.clone();
+    expected[0x40] = 0x40;
+    expected[0x5e..0x61].copy_from_slice(&[0xff, 0x28, 0x6e]);
+    expected[0x90] = 0xA5;
+    assert_eq!(out, expected);
+    assert_eq!(decode(&out).2, light);
+}
+
+#[test]
+fn steady_brightness_change_keeps_index_and_list() {
+    // Index 7 reads as the seventh (last listed) entry, magenta.
+    for (idx, colour) in [
+        (2, Rgb::new(0, 0, 255)),
+        (5, Rgb::new(0xff, 0x46, 0)),
+        (7, Rgb::new(255, 0, 255)),
+    ] {
+        let mut raw = general_raw();
+        raw[0x40] = 0x40 | idx;
+        let (rate, dpi, mut light) = decode(&raw);
+        let p = light.params.get_mut(&LightingEffect::Steady).unwrap();
+        assert_eq!(p.colors, [colour]);
+        p.brightness = 1;
+        let out = encode_general(&raw, rate, &dpi, &light).unwrap();
+        assert_eq!(out[0x40], 0x10 | idx);
+        assert_diff_within(&raw, &out, &[0x40]);
     }
-    // Index 7 shows magenta on hardware; an unchanged colour keeps the stored nibble.
-    let mut seven = raw.clone();
-    seven[0x40] = 0x47;
-    let (r, d, l) = decode(&seven);
-    assert_eq!(
-        l.params[&LightingEffect::Steady].colors,
-        vec![Rgb::new(255, 0, 255)]
-    );
-    let mut l2 = l.clone();
-    l2.params
-        .get_mut(&LightingEffect::Steady)
-        .unwrap()
-        .brightness = 1;
-    let out = encode_general(&seven, r, &d, &l2).unwrap();
-    assert_eq!(out[0x40], 0x17);
 }
 
 #[test]
@@ -418,13 +418,20 @@ fn invalid_lighting_rejected() {
     assert!(
         try_edit(&|l| l.params.get_mut(&LightingEffect::Neon).unwrap().reverse = true).is_err()
     );
-    // Steady colours must be one of the 7 presets (exact match).
+    // Steady takes exactly one colour, of any value.
+    assert!(
+        try_edit(
+            &|l| l.params.get_mut(&LightingEffect::Steady).unwrap().colors =
+                vec![Rgb::new(9, 8, 7); 2]
+        )
+        .is_err()
+    );
     assert!(
         try_edit(
             &|l| l.params.get_mut(&LightingEffect::Steady).unwrap().colors =
                 vec![Rgb::new(9, 8, 7)]
         )
-        .is_err()
+        .is_ok()
     );
     assert!(
         try_edit(&|l| l.params.get_mut(&LightingEffect::Breathing).unwrap().colors = vec![])

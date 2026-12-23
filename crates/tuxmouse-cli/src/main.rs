@@ -75,7 +75,8 @@ enum SetCmd {
         #[arg(long)]
         brightness: Option<u8>,
         /// Colour(s) as #rrggbb or a name (red, green, blue, yellow, cyan, orange, magenta);
-        /// repeat the flag or separate with commas. Steady accepts the 7 named presets only.
+        /// repeat the flag or separate with commas. Steady takes 1 colour, breathing 1 to 7,
+        /// flicker 2.
         #[arg(long, value_name = "#RRGGBB", action = clap::ArgAction::Append)]
         color: Vec<String>,
     },
@@ -83,7 +84,7 @@ enum SetCmd {
     #[command(after_help = spec::ACTION_HELP)]
     Button {
         /// Button number (1-based, as shown by `dump`) or name: left, right, middle, back,
-        /// forward, dpi+, dpi-, toprear, side1..side8
+        /// forward, dpi+, dpi-, side1..side8
         slot: String,
         /// Action spec, e.g. left, key:ctrl+shift+a, media:volup, dpi:up, disable
         action: String,

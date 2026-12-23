@@ -22,7 +22,7 @@ impl Rgb {
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Rgb { r, g, b }
     }
-    /// Well-known colour names (the M811 Steady presets), in that preset order.
+    /// Well-known colour names (the M811 Steady quick picks), in that order.
     pub const NAMED: [(&'static str, Rgb); 7] = [
         ("red", Rgb::new(0xff, 0x00, 0x00)),
         ("green", Rgb::new(0x00, 0xff, 0x00)),
@@ -195,9 +195,10 @@ pub struct EffectCaps {
     pub direction: bool,
     /// Number of user-selectable colours (0 = effect picks its own colours).
     pub colors: usize,
-    /// Fixed colour palette the effect's colours must come from (empty = free RGB).
-    /// The index of a colour in this slice is its on-device preset index.
-    pub palette: &'static [Rgb],
+    /// Quick picks offered for the effect's colour (empty = none). Any RGB is allowed.
+    pub presets: &'static [Rgb],
+    /// The effect takes 1..=`colors` colours; otherwise exactly `colors`.
+    pub variable_colors: bool,
     /// How well this effect is verified on real hardware (for UI badges).
     pub status: crate::caps::FeatureStatus,
 }

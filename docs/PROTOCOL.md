@@ -172,8 +172,13 @@ The matrix holds 20 four-byte codes. TuxMouse reads and writes 16 positions:
 | 5 | Forward | `11 10 00 00` |
 | 6 | DPI + | `41 01 00 00` |
 | 7 | DPI − | `41 02 00 00` |
-| 8 | Top rear | `50 06 00 00` (kept as raw) |
+| 8 | Mode switch, underside (slot 7 zero-based) | `50 06 00 00` (read, kept, never changed by TuxMouse) |
 | 9..16 | Side keys 1..8 | `21 00 1e 00` … `21 00 25 00` (keys 1..8) |
+
+Position 8 is not a button. It is the underside **Off / On / Eco** power switch. The firmware
+reports the code `50 06` there (the vendor's "Switch mode"). TuxMouse keeps whatever code the device
+reports for this position, on every write, and does not offer it in the app or the CLI. The position
+keeps its number, so the other buttons keep theirs. Profiles from before this change still load.
 
 ### 5.1 Code table
 
@@ -235,7 +240,7 @@ reads it back that way.
 | `50 02` | RGB on/off (lighting toggle) | Code-confirmed |
 | `50 04` | Polling rate switch | Code-confirmed (vendor table) |
 | `50 07` | RGB switch (lighting effect cycle) | Code-confirmed (vendor table) |
-| `50 06` | "Switch mode", the factory default of the top rear button. Kept as raw | Hardware-verified as default; meaning Unknown |
+| `50 06` | "Switch mode", the factory code of the underside Off / On / Eco switch (position 8). Kept as raw and never changed by TuxMouse | Hardware-verified as default; Eco turns the lights off (2026-12-22) |
 | `50 00` / `50 01` | Disable. The vendor reader uses `00`, its writer uses `01` | Unknown which the firmware prefers. TuxMouse writes `01` |
 | `50 03`, `50 05`, `50 08`, `50 09`.. | Unknown | Unknown. TuxMouse does not write them |
 
@@ -251,19 +256,32 @@ Mode byte values, observed on hardware by setting each one with the driver:
 | Byte | Effect (TuxMouse name) | Hardware result | TuxMouse status |
 |---|---|---|---|
 | `00` | Off | Dark | Hardware-verified |
-| `01` | Colorful Streaming | Works | Hardware-verified |
-| `02` | Steady | Works (preset colour) | Hardware-verified |
-| `03` | Breathing | Pulses | Hardware-verified |
-| `04` | Colorful Tail (vendor list) | Lights nothing | Unsupported, refused |
+| `01` | Colorful Streaming | Works. Ignores the colour lists | Hardware-verified |
+| `02` | Steady | Solid colour from the RGB list at `0x5e` (section 6.3) | Hardware-verified |
+| `03` | Breathing | Pulses. One custom colour verified | Hardware-verified |
+| `04` | Vendor list name "Colorful Tail" | Draws nothing | Unsupported, refused |
 | `05` | Neon (whole-mouse hue shift) | Works | Hardware-verified |
-| `06` | Colorful Steady | Static single-colour gradient, bright at the front, dim at the rear | Experimental |
+| `06` | Vendor list name "Colorful Steady" | Draws nothing. Keys keep the colour of the previous Steady setting | Unsupported, refused |
 | `07` | Flicker | Blinks | Hardware-verified |
-| `08` | Stars Twinkle (vendor list) | Lights nothing | Unsupported, refused |
-| `09` | Wave (vendor list) | Lights nothing | Unsupported, refused |
+| `08` | Vendor list name "Stars Twinkle" | Draws nothing | Unsupported, refused |
+| `09` | Vendor list name "Wave" | Draws nothing, all lights dark | Unsupported, refused |
+| `0a` | Unknown | Not observed. It ran in a timed pass the owner missed | Unknown |
 
-TuxMouse refuses to write `04`, `08` and `09` (`lighting_mode_allowed`). A device that reports
-one still decodes as that effect, so the GUI and CLI can show it.
-Mode `06` needs the experimental option.
+TuxMouse refuses to write `04`, `06`, `08` and `09` (`lighting_mode_allowed`). The decoder still
+reads them as their effect names, so the GUI and CLI can show a device that reports one. Old
+profiles that hold these effects still load.
+
+### 6.1a Power switch and Eco
+
+The underside switch has three positions: Off, On and Eco.
+
+* **Eco turns every light off**, whatever the lighting configuration. Hardware-verified on
+  2026-12-22. TuxMouse cannot detect Eco. Detection has not been investigated.
+* Lighting settings survive power off. The lights come back with the same effect after the
+  switch goes Off and then On (not Eco). Hardware-verified with Steady, 2026-12-22.
+* Settings are kept in the mouse's permanent memory. Each write may wear it, and the endurance is
+  unknown. The app writes the general block only when you apply an edit. Avoid any automatic or
+  repeated lighting writes, such as a timer or a polling loop.
 
 ### 6.2 Parameter slots
 
@@ -273,48 +291,64 @@ Speed and brightness are nibbles in the range 0..4. Both are Code-confirmed unle
 |---|---|---|---|
 | Colorful Streaming | `0x3e` | high nibble = brightness, low nibble = speed | Code-confirmed |
 | | `0x3f` | direction flag (`01` = reversed) | Code-confirmed |
-| Steady | `0x40` | high nibble = brightness, **low nibble = preset index** (section 6.3) | Index Hardware-verified; brightness nibble Code-confirmed (only the value 4 observed) |
-| | `0x41`..`0x43` | Ignored by the firmware. TuxMouse does not write them | Hardware-verified (ignored) |
+| Steady | `0x40` | high nibble = brightness, **low nibble = entry in the colour list** at `0x5e` (section 6.3) | Hardware-verified (brightness 4 and 1; the colour from list entry 0) |
+| | `0x41`..`0x43` | Ignored by the firmware for Steady. TuxMouse does not write them | Hardware-verified (ignored) |
 | Breathing | `0x44` | high nibble = brightness, low nibble = speed | Code-confirmed |
-| | `0x45` | colour count (≤ 7) | Code-confirmed |
-| | `0x46`.. | RGB list, 3 bytes each | Code-confirmed; colours Unverified |
+| | `0x45` | colour count (1..7) | Code-confirmed; count 1 hardware-verified |
+| | `0x46`.. | RGB list, 3 bytes each | Hardware-verified for one custom colour (`5a00ff`, violet). Several colours not tested |
 | Neon | `0x5c` | low nibble = speed | Code-confirmed |
-| Colorful Steady | `0x5e`..`0x7b` | Room for up to 10 RGB colours. TuxMouse reads and writes 5 (`0x5e`..`0x6c`) | Code-confirmed, experimental |
+| Steady colour list | `0x5e`..`0x72` | Seven RGB entries, 3 bytes each. Steady reads entry `min(index, 6)`. Entry 0 holds the colour TuxMouse writes | Entry 0 Hardware-verified; the rest Inferred (section 6.3) |
+| Mode 6 (vendor "Colorful Steady") | none | Mode 6 draws nothing, even with ten colours at `0x5e` (tested). TuxMouse does not write mode 6 | Hardware-verified (draws nothing) |
 | Flicker | `0x7d`..`0x82` | two RGB colours (device default `02 03 04 / 05 06 07`) | Unknown. See 6.4 |
 
 The effect-specific offsets for Colorful Tail, Stars Twinkle and Wave (`0x5b`, `0x83`, `0x84`)
 are not exposed by TuxMouse.
 
-### 6.3 Steady colour palette
+### 6.3 Steady colour
 
-Steady stores a **preset index**, never RGB. The index is the low nibble of byte `0x40`. The
-firmware ignores bytes `0x41`..`0x43` and TuxMouse never writes them. Only indices 0, 1, 5
-and 7 were seen on hardware.
+Steady draws **one RGB colour**, taken from a list of RGB entries at `0x5e`. The low nibble of
+byte `0x40` selects the entry. The high nibble is the brightness. Bytes `0x41`..`0x43` are
+ignored by the firmware, and TuxMouse never writes them.
 
-| Index | Colour (TuxMouse) | Hardware observation |
+| Index (low nibble of `0x40`) | Colour read from | Tag |
 |---|---|---|
-| 0 | red | Hardware-verified |
-| 1 | green | Hardware-verified |
-| 2 | blue | Code-confirmed (vendor order), untested |
-| 3 | yellow | Code-confirmed (vendor order), untested |
-| 4 | cyan | Code-confirmed (vendor order), untested |
-| 5 | orange | Hardware-verified |
-| 6 | magenta | Code-confirmed (vendor order), **untested** |
-| 7 | magenta | **Hardware-verified as magenta**; TuxMouse decodes 7 as magenta |
+| 0 | `0x5e`..`0x60` | Hardware-verified. Any RGB written there shows as that colour |
+| 1..5 | `0x61`..`0x6f` | Inferred from the layout. Indices 1 (green) and 5 (orange) matched the 2026-12-20 readings. 2..4 untested |
+| 6..15 | `0x70`..`0x72` (decoded as entry 6) | Index 7 showed magenta on 2026-12-20. Not re-tested |
 
-**Magenta.** Hardware showed index 7 as magenta, so TuxMouse writes magenta as index 7 (the
-palette lists it as entry 6 for display only). Index 6 is untested and is never written. On
-read, 0..6 map to the palette entries, 7 maps to magenta, and 8..15 display as red. A colour
-that is left unchanged keeps the stored nibble, so an index TuxMouse cannot produce is never
-rewritten silently. Because only indices 0, 1, 5 and 7 are verified, the Steady effect is
-marked Implemented, not Hardware-verified. Blue, yellow and cyan (2..4) are unverified.
+The default list is red, green, blue, yellow, cyan, orange (`ff4600`) and magenta. The
+2026-12-20 hardware log read this byte as a preset index. That reading is superseded.
+
+**How TuxMouse writes Steady.**
+
+* Brightness goes in the high nibble of `0x40`. Changing only the brightness leaves the index and
+  the list alone.
+* If the colour changes, TuxMouse sets index 0 and writes the RGB to `0x5e`..`0x60`. This
+  overwrites list entry 0, the default red. The other list entries are not touched.
+* If the colour is unchanged, the index and the list are not written. TuxMouse never selects an
+  index other than 0 itself. An index the device already holds is kept as read.
+* Any RGB value is accepted. Steady always has exactly one colour.
+
+Only index 0 with a custom colour has been verified on hardware. The other entries are inferred,
+and only the brightness values 4 and 1 were checked.
 
 ### 6.4 Open questions for lighting
 
 * Flicker colours (`0x7d`..) read back as `02 03 04 / 05 06 07` on the device default. These
-  look like preset indices, not RGB. TuxMouse currently treats them as RGB. Unknown.
-* Colorful Steady (mode `06`) is a single-colour gradient on hardware, but the data slot holds
-  five colours. TuxMouse offers five free colours.
+  look like small index values, not RGB. TuxMouse currently treats them as RGB. Unknown. Flicker
+  colours are not tested on hardware.
+* Mode `06` draws nothing on hardware (2026-12-22), even with colours at `0x5e`. TuxMouse refuses it.
+* Breathing with several colours, Neon speed, and mode `0a` are not tested. See
+  [`re/HARDWARE_VERIFICATION.md`](re/HARDWARE_VERIFICATION.md#2026-12-22-lighting-re-test).
+
+### 6.5 Body and wheel colours
+
+* No way to give the body lights (side keys, logo and rear strip) separate colours was found. A
+  colour set for Steady or Breathing applies to all of them. Colorful Streaming draws its own
+  fixed rainbow.
+* The wheel shows the colour of the active DPI stage (section 7). It can differ from the body.
+* libratbag's `driver-sinowealth.c` documents the same LED layout for related SinoWealth mice.
+  It is a public reference only. The observations above come from this mouse.
 
 ## 7. DPI stages and polling
 
@@ -377,8 +411,11 @@ Code-confirmed only.
 * Opcode `0x40` with any `p1` other than `01`, and `0x40 01` except for a user-requested
   factory reset.
 * Report 6 (`FF01`). The application never uses it.
+* Opcode `0x75`. In libratbag's `driver-sinowealth.c` it is the firmware-update (DFU) command for
+  related SinoWealth mice. Never send it to this mouse.
 * Any opcode not listed in section 2. This includes the whole `0x5x`–`0xFx` range. A
-  firmware-update or bootloader command has not been located, and its absence is not proven.
+  firmware-update or bootloader command has not been located on this mouse, and its absence is
+  not proven.
 * Any general-block write without a read of the same block first.
 * Bytes `0x86`..`0x8f` or `0x91` of the general block, or raw matrix codes, with values that
   were not read from the device.
@@ -399,12 +436,16 @@ It never sets report 8 and never touches report 6.
 ## 11. Unknown and unresolved
 
 * Meaning of general-block bytes `0x86`..`0x8f` and `0x91`.
-* Meaning of `50 06` (top rear default) and whether `50 00` or `50 01` is the firmware's
-  disable code.
+* Software detection of the Eco position. Not investigated. Candidates: general block bytes
+  `0x86`..`0x8f`, the upper bits of `0x00` and `0x01`, and `0x90`; replies to commands `0x80` and
+  `0x90`; input report 7 while the switch is toggled.
+* Meaning of `50 06` beyond the Off / On / Eco switch, and whether `50 00` or `50 01` is the
+  firmware's disable code.
 * Matrix codes `50 03`, `50 05`, `50 08`, `50 09`.
 * Notify event subtypes `10`/`11`, `20`/`21`.
 * Macro axis types 2 and 3, and the terminator semantics.
-* Steady index 6 vs 7 for magenta (section 6.3).
+* Steady list entries 1..15 beyond index 0 (section 6.3). Index 7 showed magenta once.
+* Breathing with several colours, Neon speed, Flicker colours, and mode `0a` (section 6.1, 6.4).
 * Flicker colour storage (section 6.4).
 * Behaviour of wired (`002e`) hardware.
 * Whether any other opcodes exist beyond the set in section 2.

@@ -263,8 +263,8 @@ impl SimulatedM811 {
                 .map_err(|e| Self::reject(format!("insane general block: {e}")))?;
             // Hardware-forbidden changes the driver must never make (HARDWARE_VERIFICATION.md):
             // bytes 0x41..0x43 are ignored by the firmware, modes 4/8/9 light nothing, and
-            // Steady preset indices above 7 are unknown. Unchanged values are fine. (Mode 6
-            // is gated by the driver's experimental flag, which the device cannot see.)
+            // Steady colour-list indices above 7 are unknown. Unchanged values are fine.
+            // (The driver refuses mode 6 as well; it is not checked here.)
             let old = &self.store[i].general;
             if area[0x41..0x44] != old[0x41..0x44] {
                 return Err(Self::reject(

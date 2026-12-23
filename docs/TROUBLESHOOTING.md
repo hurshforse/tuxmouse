@@ -107,25 +107,48 @@ run `set button ... media:<key>`) to rewrite it in a form Linux understands.
 If a media key does nothing, check that the action is one of the keys that works on Linux. Then check
 your desktop's media key handling, for example that nothing else is grabbing the key.
 
+## The Off / On / Eco switch is not in the button list
+
+The switch on the underside of the mouse sets Off, On or Eco. It is a power switch, not a button, so
+TuxMouse does not list it and cannot reassign it. The other buttons keep their numbers. A profile saved
+with a different action for this position still loads, and TuxMouse keeps the mouse's own value for it.
+
 ## Lighting
 
 ### An effect is missing
 
 * **Colorful Tail, Stars Twinkle and Wave** are not offered. The firmware lights nothing for them.
-* **Colorful Steady** is not offered in the app. `tuxmousectl` refuses it, even with `--experimental`,
-  with the message that the effect is not supported because it renders nothing.
+* **Colorful Steady** is not offered in the app. It draws nothing on the mouse. `tuxmousectl` refuses it,
+  even with `--experimental`.
+
+### The lights are off
+
+Check the underside switch first. In the **Eco** position the mouse turns all of its lights off, whatever
+the lighting settings are. Set the switch to **On**. TuxMouse does not detect Eco.
 
 ### The wheel LED colour changes when I press DPI
 
 That is by design. The wheel LED shows the colour of the **active DPI stage**, not a lighting effect.
 Change the stage colours on the Performance page.
 
-### Steady only offers seven colours
+### I cannot give each light its own colour
 
-Steady stores a preset number, not an RGB value. The presets are red, green, blue, yellow, cyan, orange
-and magenta. Other colours are rejected. Magenta is written as preset index 7, which was observed on
-hardware. Index 6 is untested and never written. Blue, yellow and cyan are not yet tested on hardware.
-See [PROTOCOL.md](PROTOCOL.md#63-steady-colour-palette).
+The mouse has no known setting for this. A colour you choose applies to the side keys, logo and rear strip
+together. The wheel shows the active DPI stage colour.
+
+### Custom colours for Steady
+
+Steady accepts any colour. Pick one of the quick colours in the app, or choose **Custom…** to pick any
+colour. On the command line, give a hex colour or a name:
+
+```sh
+tuxmousectl set lighting steady --color '#ff286e'
+```
+
+A custom colour replaces the first colour in the mouse's colour list, which is red by default. Other
+entries are not changed. Breathing accepts up to seven colours. Only one custom colour has been tested
+on hardware.
+See [PROTOCOL.md](PROTOCOL.md#63-steady-colour).
 
 ### Other lighting details
 

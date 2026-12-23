@@ -213,15 +213,11 @@ Item {
                 ShapePath {
                     fillColor: hotspot.isSel ? view.tint(view.accent, 0.55)
                               : hotspot.isHover ? view.tint(view.accent, 0.3)
-                              : modelData.detached ? view.tint(Kirigami.Theme.textColor, 0.06)
                               : "transparent"
                     strokeColor: hotspot.isSel ? view.accent
                                 : hotspot.isHover ? view.tint(view.accent, 0.8)
-                                : modelData.detached ? view.tint(Kirigami.Theme.textColor, 0.55)
                                 : (modelData.view === "side") ? "#0b0c0e" : view.seamColor
-                    strokeWidth: hotspot.isSel ? 1.0 : (modelData.detached ? 0.5 : 0.5)
-                    strokeStyle: modelData.detached && !hotspot.isSel ? ShapePath.DashLine : ShapePath.SolidLine
-                    dashPattern: [2, 1.5]
+                    strokeWidth: hotspot.isSel ? 1.0 : 0.5
                     joinStyle: ShapePath.RoundJoin
                     PathSvg { path: modelData.path }
                 }
@@ -238,14 +234,14 @@ Item {
                 QQC2.ToolTip {
                     visible: hotspot.isHover
                     delay: Kirigami.Units.toolTipDelay
-                    text: (hotspot.modelData.detached ? "Mode button (underside)" : view.buttonName(hotspot.modelData.slot))
+                    text: view.buttonName(hotspot.modelData.slot)
                           + "\n" + view.describe(hotspot.modelData.slot)
                     x: (hotspot.modelData.cx + 4)
                     y: (hotspot.modelData.cy + 4)
                 }
             }
         }
-        // Labels: +/−, backlit key numbers, "Mode".
+        // Labels: +/− and backlit key numbers.
         Repeater {
             model: view.part ? view.part.labels : []
             delegate: Text {
@@ -255,11 +251,11 @@ Item {
                 y: modelData.y - height / 2
                 text: modelData.text
                 renderType: Text.QtRendering
-                font.pixelSize: modelData.kind === "chip" ? 4.2 : (modelData.kind === "key" ? 6.2 : 7)
+                font.pixelSize: modelData.kind === "key" ? 6.2 : 7
                 font.weight: Font.Bold
                 color: modelData.kind === "key"
                        ? (lit > 0.08 ? (view.leds.keys || "#000000") : "#5d636b")
-                       : modelData.kind === "chip" ? Kirigami.Theme.textColor : "#aab0b8"
+                       : "#aab0b8"
                 style: modelData.kind === "key" && lit > 0.08 ? Text.Outline : Text.Normal
                 styleColor: "#40000000"
             }

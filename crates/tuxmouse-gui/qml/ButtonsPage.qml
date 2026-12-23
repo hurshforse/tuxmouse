@@ -13,7 +13,11 @@ PageScroll {
     readonly property var cfg: app.cfg
     readonly property var modelInfo: app.modelInfo
     readonly property var catalog: app.statics.catalog
-    readonly property int slot: Math.max(0, Math.min(app.selectedButton, modelInfo ? modelInfo.buttons.length - 1 : 0))
+    // A slot that is not a button (the mode switch) shows the first one instead.
+    readonly property int slot: {
+        const i = Math.max(0, Math.min(app.selectedButton, modelInfo ? modelInfo.buttons.length - 1 : 0));
+        return modelInfo && !modelInfo.buttons[i].assignable ? 0 : i;
+    }
     readonly property var info: modelInfo ? modelInfo.buttons[slot] : null
     readonly property var spec: cfg ? cfg.buttons[slot] : null
     readonly property bool wide: columnWidth >= Kirigami.Units.gridUnit * 40
@@ -323,11 +327,11 @@ PageScroll {
     }
     Card {
         Repeater {
-            model: page.modelInfo ? page.modelInfo.buttons : []
+            model: page.modelInfo ? page.modelInfo.buttons.filter(b => b.assignable) : []
             delegate: FormRow {
                         clickable: true
                 required property var modelData
-                required property int index
+                readonly property int index: modelData.slot
                 text: modelData.name
                 description: page.cfg && page.cfg.buttons[index] ? page.cfg.buttons[index].description : ""
                 highlighted: index === page.slot
