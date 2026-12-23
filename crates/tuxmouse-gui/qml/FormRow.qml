@@ -50,6 +50,7 @@ FormCard.AbstractFormDelegate {
                 id: titleLabel
                 Layout.fillWidth: true
                 text: row.text
+                textFormat: Text.PlainText // may show names from profile files
                 elide: Text.ElideRight
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
@@ -61,6 +62,7 @@ FormCard.AbstractFormDelegate {
                 Layout.fillWidth: true
                 visible: row.description.length > 0
                 text: row.description
+                textFormat: Text.PlainText
                 color: Kirigami.Theme.disabledTextColor
                 wrapMode: Text.Wrap
                 elide: Text.ElideRight

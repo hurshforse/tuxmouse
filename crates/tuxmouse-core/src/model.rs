@@ -54,7 +54,7 @@ impl Rgb {
     /// Parses `#rrggbb` or `rrggbb`.
     pub fn from_hex(s: &str) -> Option<Self> {
         let s = s.strip_prefix('#').unwrap_or(s);
-        if s.len() != 6 || !s.is_ascii() {
+        if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let p = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok();
@@ -399,4 +399,18 @@ pub struct DeviceStatus {
     pub charging: Option<bool>,
     /// Device identification string (PSD), e.g. "2911".
     pub firmware_id: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_colours_require_hex_digits() {
+        assert_eq!(Rgb::from_hex("#ff8000"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(Rgb::from_hex("FF8000"), Some(Rgb::new(255, 128, 0)));
+        for bad in ["+f+f+f", "#+f+f+f", "ééé"] {
+            assert_eq!(Rgb::from_hex(bad), None, "{bad}");
+        }
+    }
 }

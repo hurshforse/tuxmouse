@@ -672,7 +672,7 @@ impl qobject::Backend {
                     *g = Some(events.clone());
                 }
                 let qt = self.qt_thread();
-                std::thread::Builder::new()
+                let reader = std::thread::Builder::new()
                     .name("tuxmouse-events".into())
                     .spawn(move || {
                         while let Ok(ev) = events.recv_blocking() {
@@ -695,8 +695,18 @@ impl qobject::Backend {
                                 b.sync();
                             }
                         });
-                    })
-                    .ok();
+                    });
+                if let Err(e) = reader {
+                    // Nothing would read the worker's events: stop it.
+                    if let Ok(mut g) = WORKER_EVENTS.lock() {
+                        *g = None;
+                    }
+                    let ctl = self.as_mut().ctl();
+                    ctl.shutdown();
+                    ctl.handle_event(Event::Error(format!(
+                        "could not start the device event thread: {e}"
+                    )));
+                }
             }
         }
         self.sync();
@@ -1173,10 +1183,10 @@ impl qobject::Backend {
                 .get_mut()
                 .recorder
                 .key_at(hid, down, fixed, Instant::now());
-        if let Some(evs) = evs
-            && !self.as_mut().push_events(mi, evs)
-        {
-            self.record_stop();
+        if let Some(evs) = evs {
+            if !self.as_mut().push_events(mi, evs) {
+                self.record_stop();
+            }
         }
         true
     }
@@ -1288,11 +1298,7 @@ impl qobject::Backend {
         let ctl = self.as_mut().ctl();
         match settings::delete_profile(&name) {
             Err(e) => ctl.toast(format!("Could not delete: {e}")),
-            Ok(()) => ctl.update_settings(|s| {
-                if s.default_profile.as_deref() == Some(name.as_str()) {
-                    s.default_profile = None;
-                }
-            }),
+            Ok(()) => ctl.update_settings(|s| settings::forget_profile(s, &name)),
         }
         ctl.reload_profiles();
         self.sync();

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 pub use tuxmouse_core::profile::ProfileFile as StoredProfile;
-use tuxmouse_core::store::{self, ProfileLibrary};
+use tuxmouse_core::store::{self, ProfileLibrary, StoreError};
 pub use tuxmouse_core::store::{AppRule, AppSettings as GuiSettings};
 
 pub fn load_settings() -> GuiSettings {
@@ -15,23 +15,24 @@ pub fn load_settings() -> GuiSettings {
 }
 
 pub fn save_settings(s: &GuiSettings) -> Result<(), String> {
-    save_to(s, &GuiSettings::default_path())
+    let path = GuiSettings::default_path().ok_or_else(|| StoreError::NoConfigDir.to_string())?;
+    save_to(s, &path)
 }
 
 fn save_to(s: &GuiSettings, path: &Path) -> Result<(), String> {
     s.save(path).map_err(|e| e.to_string())
 }
 
-fn library() -> ProfileLibrary {
-    ProfileLibrary::open_default()
+fn library() -> Result<ProfileLibrary, String> {
+    ProfileLibrary::open_default().map_err(|e| e.to_string())
 }
 
 pub fn load_profiles() -> Vec<StoredProfile> {
-    let lib = library();
-    match lib.list() {
-        Ok(entries) => entries
-            .iter()
-            .filter_map(|e| lib.load(&e.name).ok())
+    match library().and_then(|l| l.profiles().map_err(|e| e.to_string())) {
+        // A hand-written name that no file name can stand for cannot be acted on.
+        Ok(profiles) => profiles
+            .into_iter()
+            .filter(|p| store::sanitize_name(&p.name).is_ok())
             .collect(),
         Err(e) => {
             log::warn!("profile library: {e}");
@@ -41,23 +42,31 @@ pub fn load_profiles() -> Vec<StoredProfile> {
 }
 
 pub fn save_profile(p: &StoredProfile) -> Result<(), String> {
-    library().save(p).map(|_| ()).map_err(|e| e.to_string())
+    library()?.save(p).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn delete_profile(name: &str) -> Result<(), String> {
-    library().delete(name).map_err(|e| e.to_string())
+    library()?.delete(name).map_err(|e| e.to_string())
 }
 
 pub fn rename_profile(old: &str, new: &str) -> Result<(), String> {
-    library().rename(old, new).map_err(|e| e.to_string())
+    library()?.rename(old, new).map_err(|e| e.to_string())
 }
 
 pub fn export_profile(name: &str, path: &Path) -> Result<(), String> {
-    library().export(name, path).map_err(|e| e.to_string())
+    library()?.export(name, path).map_err(|e| e.to_string())
 }
 
 pub fn import_profile(path: &Path) -> Result<StoredProfile, String> {
-    library().import(path).map_err(|e| e.to_string())
+    library()?.import(path).map_err(|e| e.to_string())
+}
+
+/// Drops the settings that refer to a deleted profile.
+pub fn forget_profile(s: &mut GuiSettings, name: &str) {
+    if s.default_profile.as_deref() == Some(name) {
+        s.default_profile = None;
+    }
+    s.app_rules.retain(|r| r.profile_name != name);
 }
 
 /// Two names that map to the same file are the same profile.
@@ -90,6 +99,25 @@ mod tests {
         assert_eq!(unique_name("Game", &taken), "Game (3)");
         assert_eq!(unique_name("Work", &taken), "Work");
         assert!(!unique_name("Game!", &["Game".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_profile_forgets_references_to_it() {
+        let rule = |profile: &str| AppRule {
+            app_id_pattern: "app".into(),
+            profile_name: profile.into(),
+        };
+        let mut s = GuiSettings {
+            default_profile: Some("Game".into()),
+            app_rules: vec![rule("Game"), rule("Work"), rule("Game")],
+            ..Default::default()
+        };
+        forget_profile(&mut s, "Game");
+        assert_eq!(s.default_profile, None);
+        assert_eq!(s.app_rules, vec![rule("Work")]);
+        s.default_profile = Some("Work".into());
+        forget_profile(&mut s, "Game");
+        assert_eq!(s.default_profile.as_deref(), Some("Work"));
     }
 
     #[test]

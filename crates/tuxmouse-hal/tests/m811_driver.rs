@@ -767,3 +767,91 @@ fn mode_switch_slot_is_never_written() {
         assert_eq!(back.buttons[8], ButtonAction::Disabled);
     }
 }
+
+#[test]
+fn lossy_macro_can_be_edited_again_without_a_reread() {
+    let (mut d, _) = driver(0x2f);
+    d.set_experimental(true);
+    let mut cfg = d.read_config().unwrap();
+    // 256 ms reads back from the device as 257.
+    cfg.macros.push(Macro {
+        name: "Macro 1".into(),
+        events: vec![
+            MacroEvent::KeyDown(4),
+            MacroEvent::Delay(256),
+            MacroEvent::KeyUp(4),
+        ],
+    });
+    d.write_config(&cfg).unwrap();
+    cfg.macros[0].events[1] = MacroEvent::Delay(40);
+    d.write_config(&cfg).unwrap();
+    assert_eq!(d.read_config().unwrap().macros, cfg.macros);
+}
+
+/// Silently drops dongle matrix writes while the flag is set.
+struct DropMatrix(SimulatedM811, std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl DeviceSim for DropMatrix {
+    fn on_set_feature(&mut self, data: &[u8]) -> Result<(), HalError> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) && data[..2] == [8, 0x22] {
+            return Ok(());
+        }
+        self.0.on_set_feature(data)
+    }
+    fn on_get_feature(&mut self, buf: &mut [u8]) -> Result<usize, HalError> {
+        self.0.on_get_feature(buf)
+    }
+    fn next_input(&mut self, buf: &mut [u8]) -> Option<usize> {
+        self.0.next_input(buf)
+    }
+}
+
+#[test]
+fn reverting_a_field_after_a_partial_failure_writes_it_back() {
+    let drop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let sim = DropMatrix(SimulatedM811::dongle(), drop.clone());
+    let (mut d, _) = driver_with(Box::new(sim), 0x2f);
+    let orig = d.read_config().unwrap();
+    let mut cfg = orig.clone();
+    cfg.polling_rate = PollingRate::Hz1000;
+    cfg.buttons[8] = ButtonAction::Disabled;
+    // The general block lands, the matrix write does not.
+    assert!(matches!(d.write_config(&cfg), Err(HalError::Protocol(_))));
+    drop.store(false, std::sync::atomic::Ordering::SeqCst);
+    cfg.polling_rate = orig.polling_rate;
+    d.write_config(&cfg).unwrap();
+    assert_eq!(d.read_config().unwrap(), cfg);
+}
+
+/// The device vanishes on the first macro read.
+struct GoneAtMacros(SimulatedM811);
+impl DeviceSim for GoneAtMacros {
+    fn on_set_feature(&mut self, data: &[u8]) -> Result<(), HalError> {
+        if data[..2] == [5, 0x31] {
+            return Err(HalError::Disconnected);
+        }
+        self.0.on_set_feature(data)
+    }
+    fn on_get_feature(&mut self, buf: &mut [u8]) -> Result<usize, HalError> {
+        self.0.on_get_feature(buf)
+    }
+    fn next_input(&mut self, buf: &mut [u8]) -> Option<usize> {
+        self.0.next_input(buf)
+    }
+}
+
+#[test]
+fn disconnect_during_macro_reads_is_an_error() {
+    let (mut d, _) = driver_with(Box::new(GoneAtMacros(SimulatedM811::dongle())), 0x2f);
+    d.set_experimental(true);
+    assert!(matches!(d.read_config(), Err(HalError::Disconnected)));
+}
+
+#[test]
+fn identity_is_read_once() {
+    let (mut d, log) = driver(0x2f);
+    let first = d.read_status().unwrap();
+    let second = d.read_status().unwrap();
+    assert_eq!(first.firmware_id, second.firmware_id);
+    assert_eq!(second.firmware_id.as_deref(), Some("2911"));
+    assert_eq!(outs(&log).iter().filter(|f| f[1] == 0x01).count(), 1);
+}

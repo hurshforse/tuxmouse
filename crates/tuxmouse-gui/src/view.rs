@@ -19,7 +19,7 @@ pub fn hex(c: Rgb) -> String {
 /// Parses `#rrggbb` (QML colour strings may carry an alpha: `#aarrggbb`).
 pub fn parse_hex(s: &str) -> Option<Rgb> {
     let s = s.trim().trim_start_matches('#');
-    let s = if s.len() == 8 { &s[2..] } else { s };
+    let s = if s.len() == 8 { s.get(2..)? } else { s };
     Rgb::from_hex(s).or_else(|| Rgb::from_hex(&format!("#{s}")))
 }
 
@@ -366,6 +366,14 @@ pub fn udev_help(rule_installed: bool) -> (&'static str, &'static str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parse_hex_rejects_non_ascii() {
+        // Eight bytes with byte 2 inside a character.
+        assert_eq!("a€€b".len(), 8);
+        assert_eq!(parse_hex("a€€b"), None);
+        assert_eq!(parse_hex("#ff102030"), Some(Rgb::new(0x10, 0x20, 0x30)));
+    }
+
     #[test]
     fn udev_help_branches() {
         let (msg, cmd) = super::udev_help(true);

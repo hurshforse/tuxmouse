@@ -4,6 +4,7 @@
 
 use crate::session::{CliError, Session};
 use crate::spec;
+use std::borrow::Cow;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use tuxmouse_core::caps::FeatureStatus;
@@ -15,6 +16,21 @@ use tuxmouse_core::validate::validate_against;
 use tuxmouse_core::{describe, describe_macro_event};
 
 type Res = Result<(), CliError>;
+
+/// Untrusted text made safe to print: control characters (terminal escape
+/// sequences) become U+FFFD.
+pub fn clean(s: &str) -> Cow<'_, str> {
+    if s.contains(char::is_control) {
+        Cow::Owned(s.replace(char::is_control, "\u{fffd}"))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+/// [`clean`] for multi-line messages: line breaks are kept.
+pub fn clean_lines(s: &str) -> String {
+    s.split('\n').map(clean).collect::<Vec<_>>().join("\n")
+}
 
 /// How a write is confirmed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -203,7 +219,13 @@ pub fn dump(s: &mut Session, json: bool, out: &mut dyn Write) -> Res {
         writeln!(out, "\nMacros:")?;
         for (i, m) in cfg.macros.iter().enumerate() {
             let ev: Vec<String> = m.events.iter().map(describe_macro_event).collect();
-            writeln!(out, "  {:>2}  {:<12} {}", i + 1, m.name, ev.join(", "))?;
+            writeln!(
+                out,
+                "  {:>2}  {:<12} {}",
+                i + 1,
+                clean(&m.name),
+                ev.join(", ")
+            )?;
         }
     } else if s.model.max_macros > 0 {
         writeln!(
@@ -506,6 +528,11 @@ pub fn set_lighting(
             colors.push(spec::parse_color(c)?);
         }
     }
+    if !a.colors.is_empty() && colors.is_empty() {
+        return Err(CliError(
+            "--color was given without a colour (use #rrggbb or a name such as red).".into(),
+        ));
+    }
     if !colors.is_empty() {
         if caps.colors == 0 {
             return Err(CliError(format!(
@@ -552,14 +579,14 @@ pub fn set_button(
 ) -> Res {
     let idx = spec::parse_slot(slot, s.model)?;
     let action: ButtonAction = spec::parse_action(action)?;
-    if let ButtonAction::Media(k) = &action
-        && !tuxmouse_core::keys::media_linux_support(*k)
-    {
-        writeln!(
-            out,
-            "Warning: \"{}\" works on Windows only (mouse firmware quirk); it will do nothing on Linux.",
-            tuxmouse_core::keys::media_label(*k)
-        )?;
+    if let ButtonAction::Media(k) = &action {
+        if !tuxmouse_core::keys::media_linux_support(*k) {
+            writeln!(
+                out,
+                "Warning: \"{}\" works on Windows only (mouse firmware quirk); it will do nothing on Linux.",
+                tuxmouse_core::keys::media_label(*k)
+            )?;
+        }
     }
     let before = read_cfg(s)?;
     let mut after = before.clone();
@@ -603,7 +630,7 @@ pub fn export(
     writeln!(
         out,
         "Exported {} ({}) to {}",
-        profile.name,
+        clean(&profile.name),
         s.model.name,
         file.display()
     )?;
@@ -614,29 +641,36 @@ pub fn export(
         )?;
     }
     for (i, a) in profile.config.buttons.iter().enumerate() {
-        if s.model.buttons.get(i).is_some_and(|b| b.assignable)
-            && let ButtonAction::Macro { slot, .. } = a
-            && usize::from(*slot) >= profile.config.macros.len()
-        {
-            writeln!(
-                out,
-                "Warning: button {} ({}) runs macro {}, which the file does not contain.",
-                i + 1,
-                s.model.buttons.get(i).map_or("?", |b| b.name),
-                u32::from(*slot) + 1
-            )?;
+        let Some(button) = s.model.buttons.get(i).filter(|b| b.assignable) else {
+            continue;
+        };
+        if let ButtonAction::Macro { slot, .. } = a {
+            if usize::from(*slot) >= profile.config.macros.len() {
+                writeln!(
+                    out,
+                    "Warning: button {} ({}) runs macro {}, which the file does not contain.",
+                    i + 1,
+                    button.name,
+                    u32::from(*slot) + 1
+                )?;
+            }
         }
     }
     Ok(())
 }
 
 pub fn import(s: &mut Session, file: &Path, confirm: Confirm, out: &mut dyn Write) -> Res {
-    let text = std::fs::read_to_string(file)
+    let text = tuxmouse_core::store::read_text(file)
         .map_err(|e| CliError(format!("Cannot read {}: {e}", file.display())))?;
     let mut profile = ProfileFile::from_json_for_model(&text, s.model.id)
         .map_err(|e| CliError(format!("{}: {e}", file.display())))?;
     let before = read_cfg(s)?;
-    writeln!(out, "Profile \"{}\" from {}", profile.name, file.display())?;
+    writeln!(
+        out,
+        "Profile \"{}\" from {}",
+        clean(&profile.name),
+        file.display()
+    )?;
     s.model
         .keep_fixed_buttons(&mut profile.config.buttons, &before.buttons);
     commit(s, &before, profile.config, confirm, out)
@@ -1042,6 +1076,50 @@ mod tests {
             .is_err()
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn control_characters_in_names_are_not_printed() {
+        assert!(matches!(clean("plain é"), Cow::Borrowed("plain é")));
+        assert_eq!(
+            clean("a\x1b[2J\r\nb\u{9b}"),
+            "a\u{fffd}[2J\u{fffd}\u{fffd}b\u{fffd}"
+        );
+        assert_eq!(clean_lines("a\x07\n  b\n"), "a\u{fffd}\n  b\n");
+
+        let dir = std::env::temp_dir().join(format!("tuxmousectl-ctrl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.json");
+        let name = "evil\x1b]0;x\x07";
+        let mut s = sim();
+        let (r, o) = run(&mut s, |s, w| export(s, &file, Some(name), Confirm::Yes, w));
+        r.unwrap();
+        assert!(!o.contains('\x1b') && o.contains("evil\u{fffd}"), "{o}");
+        // The file keeps the name as it is.
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(ProfileFile::from_json(&text).unwrap().name, name);
+        let (r, o) = run(&mut s, |s, w| import(s, &file, Confirm::Yes, w));
+        r.unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!o.contains('\x1b') && o.contains("evil\u{fffd}"), "{o}");
+    }
+
+    #[test]
+    fn color_without_a_colour_is_an_error() {
+        let mut s = sim();
+        let before = s.driver.read_config().unwrap();
+        for given in ["", ",", " , "] {
+            let colors = [given.to_string()];
+            let args = LightingArgs {
+                effect: "steady",
+                speed: None,
+                brightness: None,
+                colors: &colors,
+            };
+            let (r, _) = run(&mut s, |s, w| set_lighting(s, &args, Confirm::Yes, w));
+            assert!(r.unwrap_err().0.contains("--color"), "{given:?}");
+        }
+        assert_eq!(s.driver.read_config().unwrap(), before);
     }
 
     #[test]

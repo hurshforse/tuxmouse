@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,6 +33,8 @@ pub enum StoreError {
     AlreadyExists(String),
     #[error("{path}: not overwritten: {reason}")]
     NotOverwritten { path: PathBuf, reason: String },
+    #[error("no config directory: set HOME or XDG_CONFIG_HOME to an absolute path")]
+    NoConfigDir,
 }
 
 fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
@@ -46,26 +48,49 @@ fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
 // Paths
 // ---------------------------------------------------------------------------
 
-/// Pure helper: `$XDG_CONFIG_HOME/tuxmouse` (if absolute) else `$HOME/.config/tuxmouse`.
-pub fn config_dir_from(xdg_config_home: Option<OsString>, home: Option<OsString>) -> PathBuf {
+/// Pure helper: `$XDG_CONFIG_HOME/tuxmouse` (if absolute) else `$HOME/.config/tuxmouse`;
+/// `None` if neither variable holds an absolute path.
+pub fn config_dir_from(
+    xdg_config_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Option<PathBuf> {
     if let Some(x) = xdg_config_home
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
     {
-        return x.join("tuxmouse");
+        return Some(x.join("tuxmouse"));
     }
-    if let Some(h) = home.map(PathBuf::from).filter(|p| p.is_absolute()) {
-        return h.join(".config").join("tuxmouse");
-    }
-    std::env::temp_dir().join("tuxmouse-config")
+    home.map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|h| h.join(".config").join("tuxmouse"))
 }
 
 /// The TuxMouse config directory for the current environment.
-pub fn config_dir() -> PathBuf {
+pub fn config_dir() -> Option<PathBuf> {
     config_dir_from(
         std::env::var_os("XDG_CONFIG_HOME"),
         std::env::var_os("HOME"),
     )
+}
+
+/// Largest profile or settings file that is read.
+pub const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Reads a UTF-8 file of at most [`MAX_TEXT_BYTES`] bytes. The limit applies to
+/// the bytes read, so endless files such as `/dev/zero` are refused too.
+pub fn read_text(path: &Path) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_TEXT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TEXT_BYTES {
+        return Err(too_large());
+    }
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+fn too_large() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "file is larger than 4 MiB")
 }
 
 /// Writes `bytes` to a temp file next to `path`, fsyncs, then renames over it.
@@ -195,14 +220,16 @@ impl ProfileLibrary {
         ProfileLibrary { dir: dir.into() }
     }
 
-    /// `<config dir>/profiles`.
-    pub fn default_dir() -> PathBuf {
-        config_dir().join("profiles")
+    /// `<config dir>/profiles`, if there is a config directory.
+    pub fn default_dir() -> Option<PathBuf> {
+        config_dir().map(|d| d.join("profiles"))
     }
 
     /// Library at [`default_dir`](Self::default_dir).
-    pub fn open_default() -> Self {
-        Self::new(Self::default_dir())
+    pub fn open_default() -> Result<Self, StoreError> {
+        Self::default_dir()
+            .map(Self::new)
+            .ok_or(StoreError::NoConfigDir)
     }
 
     pub fn dir(&self) -> &Path {
@@ -214,8 +241,26 @@ impl ProfileLibrary {
         Ok(self.dir.join(format!("{}.json", sanitize_name(name)?)))
     }
 
+    /// Whether the profile called `name` has a file. A file holding a different
+    /// profile does not count.
     pub fn exists(&self, name: &str) -> bool {
-        self.resolve(name).map(|p| p.is_file()).unwrap_or(false)
+        match self.find(name) {
+            Ok(_) => true,
+            Err(StoreError::NotFound(_) | StoreError::InvalidName(_)) => false,
+            // An unreadable or unparseable file still occupies the name.
+            Err(_) => self.resolve(name).is_ok_and(|p| p.is_file()),
+        }
+    }
+
+    /// [`resolve`](Self::resolve) plus loading, refusing a file that holds a
+    /// different profile than `name`.
+    fn find(&self, name: &str) -> Result<(PathBuf, ProfileFile), StoreError> {
+        let path = self.resolve(name)?;
+        let p = self.load_path(&path, name)?;
+        if !same_profile(&p.name, name) {
+            return Err(StoreError::NotFound(name.to_string()));
+        }
+        Ok((path, p))
     }
 
     /// Finds the file holding the profile called `name`. Normally that is
@@ -224,7 +269,7 @@ impl ProfileLibrary {
     fn resolve(&self, name: &str) -> Result<PathBuf, StoreError> {
         let canon = self.path_for(name)?;
         let want = name.trim();
-        let canon_matches = fs::read_to_string(&canon)
+        let canon_matches = read_text(&canon)
             .ok()
             .and_then(|t| ProfileFile::from_json(&t).ok())
             .is_some_and(|p| p.name.trim() == want);
@@ -240,6 +285,24 @@ impl ProfileLibrary {
     /// All readable profiles, sorted by name (case-insensitive). Files that
     /// are not valid profiles are skipped.
     pub fn list(&self) -> Result<Vec<ProfileEntry>, StoreError> {
+        Ok(self
+            .scan()?
+            .into_iter()
+            .map(|(path, p)| ProfileEntry {
+                name: p.name,
+                description: p.description,
+                model_id: p.model_id,
+                path,
+            })
+            .collect())
+    }
+
+    /// The full profiles, in the same order as [`list`](Self::list).
+    pub fn profiles(&self) -> Result<Vec<ProfileFile>, StoreError> {
+        Ok(self.scan()?.into_iter().map(|(_, p)| p).collect())
+    }
+
+    fn scan(&self) -> Result<Vec<(PathBuf, ProfileFile)>, StoreError> {
         let rd = match fs::read_dir(&self.dir) {
             Ok(rd) => rd,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -256,36 +319,30 @@ impl ProfileLibrary {
             if path.extension().and_then(|e| e.to_str()) != Some("json") || !path.is_file() {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else {
+            let Ok(text) = read_text(&path) else {
                 continue;
             };
             let Ok(p) = ProfileFile::from_json(&text) else {
                 continue;
             };
-            out.push(ProfileEntry {
-                name: p.name,
-                description: p.description,
-                model_id: p.model_id,
-                path,
-            });
+            out.push((path, p));
         }
-        out.sort_by(|a, b| {
+        out.sort_by(|(ap, a), (bp, b)| {
             a.name
                 .to_lowercase()
                 .cmp(&b.name.to_lowercase())
                 .then_with(|| a.name.cmp(&b.name))
-                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| ap.cmp(bp))
         });
         Ok(out)
     }
 
     pub fn load(&self, name: &str) -> Result<ProfileFile, StoreError> {
-        let path = self.resolve(name)?;
-        self.load_path(&path, name)
+        self.find(name).map(|(_, p)| p)
     }
 
     fn load_path(&self, path: &Path, name: &str) -> Result<ProfileFile, StoreError> {
-        let text = match fs::read_to_string(path) {
+        let text = match read_text(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(StoreError::NotFound(name.to_string()));
@@ -315,8 +372,7 @@ impl ProfileLibrary {
 
     /// Renames a profile. Fails if `new_name` is taken by a different profile.
     pub fn rename(&self, old: &str, new: &str) -> Result<(), StoreError> {
-        let old_path = self.resolve(old)?;
-        let mut p = self.load_path(&old_path, old)?;
+        let (old_path, mut p) = self.find(old)?;
         let new_path = self.resolve(new)?;
         if old_path != new_path && new_path.exists() {
             return Err(StoreError::AlreadyExists(new.to_string()));
@@ -341,8 +397,9 @@ impl ProfileLibrary {
         Ok(p)
     }
 
+    /// Deletes the profile. A file that is not a readable profile is left alone.
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
-        let path = self.resolve(name)?;
+        let (path, _) = self.find(name)?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -355,7 +412,7 @@ impl ProfileLibrary {
     /// Imports a profile file. If its name is already used, " (2)", " (3)", ...
     /// is appended. Returns the stored profile.
     pub fn import(&self, path: &Path) -> Result<ProfileFile, StoreError> {
-        let text = fs::read_to_string(path).map_err(io_err(path))?;
+        let text = read_text(path).map_err(io_err(path))?;
         let mut p = ProfileFile::from_json(&text).map_err(|source| StoreError::Profile {
             path: path.to_path_buf(),
             source,
@@ -392,7 +449,17 @@ impl ProfileLibrary {
 }
 
 fn write_profile(path: &Path, profile: &ProfileFile) -> Result<(), StoreError> {
-    atomic_write(path, profile.to_json_pretty().as_bytes())
+    let json = profile.to_json_pretty();
+    // Never store a file that could not be read back.
+    if json.len() as u64 > MAX_TEXT_BYTES {
+        return Err(io_err(path)(too_large()));
+    }
+    atomic_write(path, json.as_bytes())
+}
+
+/// Names that sanitise to the same file name are the same profile.
+fn same_profile(a: &str, b: &str) -> bool {
+    sanitize_name(a).ok() == sanitize_name(b).ok()
 }
 
 /// Fails unless `path` is free or holds a profile that is the same as `name`.
@@ -403,13 +470,13 @@ fn check_replaceable(path: &Path, name: &str) -> Result<(), StoreError> {
             reason,
         })
     };
-    let text = match fs::read_to_string(path) {
+    let text = match read_text(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return refuse(format!("the existing file cannot be read ({e})")),
     };
     match ProfileFile::from_json(&text) {
-        Ok(p) if sanitize_name(&p.name).ok() == sanitize_name(name).ok() => Ok(()),
+        Ok(p) if same_profile(&p.name, name) => Ok(()),
         Ok(p) => refuse(format!("it holds a different profile, {:?}", p.name)),
         Err(e) => refuse(format!("the existing file is not a valid profile ({e})")),
     }
@@ -470,14 +537,14 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// `<config dir>/settings.json`.
-    pub fn default_path() -> PathBuf {
-        config_dir().join("settings.json")
+    /// `<config dir>/settings.json`, if there is a config directory.
+    pub fn default_path() -> Option<PathBuf> {
+        config_dir().map(|d| d.join("settings.json"))
     }
 
     /// Loads settings; a missing file yields the defaults.
     pub fn load(path: &Path) -> Result<Self, StoreError> {
-        match fs::read_to_string(path) {
+        match read_text(path) {
             Ok(t) => serde_json::from_str(&t).map_err(|e| StoreError::Settings {
                 path: path.to_path_buf(),
                 message: e.to_string(),
@@ -491,20 +558,23 @@ impl AppSettings {
     }
 
     /// Writes the settings. An existing file that does not parse is first kept
-    /// as `<name>.bad` (`.bad-2`, ...).
+    /// as `<name>.bad` (`.bad-2`, ...). A symlinked file stays a link: its target
+    /// is rewritten.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
         preserve_unparseable(path)?;
         let json =
             serde_json::to_string_pretty(self).expect("settings serialisation is infallible");
-        atomic_write(path, json.as_bytes())
+        let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        atomic_write(&target, json.as_bytes())
     }
 
+    /// Without a config directory this yields the defaults.
     pub fn load_default() -> Result<Self, StoreError> {
-        Self::load(&Self::default_path())
+        Self::load_optional(Self::default_path().as_deref())
     }
 
-    pub fn save_default(&self) -> Result<(), StoreError> {
-        self.save(&Self::default_path())
+    fn load_optional(path: Option<&Path>) -> Result<Self, StoreError> {
+        path.map_or_else(|| Ok(Self::default()), Self::load)
     }
 
     /// First rule whose pattern matches `app_id`.
@@ -520,7 +590,8 @@ fn preserve_unparseable(path: &Path) -> Result<(), StoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(io_err(path)(e)),
     };
-    if serde_json::from_slice::<AppSettings>(&old).is_ok() {
+    // A file too large for `load` counts as unparseable.
+    if old.len() as u64 <= MAX_TEXT_BYTES && serde_json::from_slice::<AppSettings>(&old).is_ok() {
         return Ok(());
     }
     let perms = fs::metadata(path).map_err(io_err(path))?.permissions();
@@ -626,21 +697,145 @@ mod tests {
         let o = |s: &str| Some(OsString::from(s));
         assert_eq!(
             config_dir_from(o("/x/cfg"), o("/home/u")),
-            PathBuf::from("/x/cfg/tuxmouse")
+            Some(PathBuf::from("/x/cfg/tuxmouse"))
         );
         assert_eq!(
             config_dir_from(None, o("/home/u")),
-            PathBuf::from("/home/u/.config/tuxmouse")
+            Some(PathBuf::from("/home/u/.config/tuxmouse"))
         );
         assert_eq!(
             config_dir_from(o(""), o("/home/u")),
-            PathBuf::from("/home/u/.config/tuxmouse")
+            Some(PathBuf::from("/home/u/.config/tuxmouse"))
         );
         assert_eq!(
             config_dir_from(o("relative"), o("/home/u")),
-            PathBuf::from("/home/u/.config/tuxmouse")
+            Some(PathBuf::from("/home/u/.config/tuxmouse"))
         );
-        assert!(config_dir_from(None, None).ends_with("tuxmouse-config"));
+        assert_eq!(config_dir_from(None, None), None);
+        assert_eq!(config_dir_from(o("relative"), o("also/relative")), None);
+        assert_eq!(
+            AppSettings::load_optional(None).unwrap(),
+            AppSettings::default()
+        );
+    }
+
+    #[test]
+    fn a_file_holding_another_profile_is_not_that_profile() {
+        let s = Scratch::new("other");
+        let lib = ProfileLibrary::new(s.path().join("lib"));
+        lib.save(&prof("seed")).unwrap();
+        let foo = lib.dir().join("foo.json");
+        let content = prof("Bar").to_json_pretty();
+        fs::write(&foo, &content).unwrap();
+        let out = s.path().join("out.json");
+        assert!(!lib.exists("foo"));
+        assert!(matches!(lib.load("foo"), Err(StoreError::NotFound(_))));
+        assert!(matches!(lib.delete("foo"), Err(StoreError::NotFound(_))));
+        assert!(matches!(
+            lib.rename("foo", "new"),
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            lib.export("foo", &out),
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(!out.exists());
+        assert_eq!(fs::read_to_string(&foo).unwrap(), content);
+        lib.delete("Bar").unwrap();
+        assert!(!foo.exists());
+        // Names that sanitise alike are one profile.
+        lib.save(&prof("a/b")).unwrap();
+        assert!(lib.exists("a_b"));
+        assert_eq!(lib.load("a_b").unwrap().name, "a/b");
+        lib.delete("a_b").unwrap();
+    }
+
+    #[test]
+    fn delete_keeps_an_unparseable_file() {
+        let s = Scratch::new("corrupt");
+        let lib = ProfileLibrary::new(s.path());
+        let foo = s.path().join("foo.json");
+        fs::write(&foo, "{ nope").unwrap();
+        assert!(lib.exists("foo"));
+        assert!(matches!(lib.load("foo"), Err(StoreError::Profile { .. })));
+        assert!(matches!(lib.delete("foo"), Err(StoreError::Profile { .. })));
+        assert_eq!(fs::read_to_string(&foo).unwrap(), "{ nope");
+    }
+
+    #[test]
+    fn reads_are_bounded() {
+        let s = Scratch::new("big");
+        let lib = ProfileLibrary::new(s.path());
+        let big = s.path().join("big.json");
+        let mut text = prof("big").to_json_pretty();
+        let pad = MAX_TEXT_BYTES as usize - text.len();
+        text.push_str(&" ".repeat(pad));
+        fs::write(&big, &text).unwrap();
+        assert_eq!(read_text(&big).unwrap(), text);
+        assert_eq!(lib.list().unwrap().len(), 1);
+        text.push(' ');
+        fs::write(&big, &text).unwrap();
+        assert!(read_text(&big).is_err());
+        assert!(lib.list().unwrap().is_empty());
+        assert!(matches!(lib.load("big"), Err(StoreError::Io { .. })));
+        assert!(matches!(lib.import(&big), Err(StoreError::Io { .. })));
+        assert!(matches!(
+            lib.save(&prof("big")),
+            Err(StoreError::NotOverwritten { .. })
+        ));
+        assert!(matches!(
+            AppSettings::load(&big),
+            Err(StoreError::Io { .. })
+        ));
+        #[cfg(unix)]
+        assert!(read_text(Path::new("/dev/zero")).is_err());
+        let mut p = prof("huge");
+        p.description = "x".repeat(MAX_TEXT_BYTES as usize);
+        assert!(matches!(lib.save(&p), Err(StoreError::Io { .. })));
+        assert!(!s.path().join("huge.json").exists());
+    }
+
+    #[test]
+    fn oversize_settings_are_backed_up_before_saving() {
+        let s = Scratch::new("bigset");
+        let path = s.path().join("settings.json");
+        let text = format!("{{}}{}", " ".repeat(MAX_TEXT_BYTES as usize));
+        fs::write(&path, &text).unwrap();
+        AppSettings::default().save(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(s.path().join("settings.json.bad")).unwrap(),
+            text
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn saving_settings_keeps_a_symlink() {
+        let s = Scratch::new("link");
+        let real = s.path().join("dotfiles.json");
+        let link = s.path().join("settings.json");
+        fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cfg = AppSettings {
+            theme: Theme::Dark,
+            ..Default::default()
+        };
+        cfg.save(&link).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(AppSettings::load(&real).unwrap(), cfg);
+        // Plain atomic writes (exports, autostart) still replace a link.
+        atomic_write(&link, b"new").unwrap();
+        assert!(!fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(AppSettings::load(&real).unwrap(), cfg);
+    }
+
+    #[test]
+    fn profiles_follow_list_order() {
+        let s = Scratch::new("full");
+        let lib = ProfileLibrary::new(s.path());
+        lib.save(&prof("beta")).unwrap();
+        fs::write(s.path().join("z.json"), prof("Alpha").to_json_pretty()).unwrap();
+        assert_eq!(lib.profiles().unwrap(), [prof("Alpha"), prof("beta")]);
     }
 
     #[test]

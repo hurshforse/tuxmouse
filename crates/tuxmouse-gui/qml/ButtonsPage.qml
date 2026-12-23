@@ -100,6 +100,7 @@ PageScroll {
                     }
                     QQC2.Label {
                         Layout.fillWidth: true
+                        textFormat: Text.PlainText
                         text: page.info && page.spec ? page.info.location + " · currently: " + page.spec.description : ""
                         wrapMode: Text.Wrap
                         opacity: 0.7
@@ -270,7 +271,7 @@ PageScroll {
                 Combo {
                     visible: page.spec && page.spec.cat === "macro" && page.cfg.macros.length > 0
                     text: "Macro"
-                    model: page.cfg ? page.cfg.macros.map(m => m.name) : []
+                    model: page.cfg ? page.cfg.macros.map(m => page.app.plain(m.name)) : []
                     selectedIndex: !page.spec ? 0 : page.spec.macroSlot < model.length ? page.spec.macroSlot : -1
                     onChosen: i => page.send({ macroSlot: i })
                 }

@@ -54,7 +54,6 @@ PageScroll {
                 required property var modelData
                 text: modelData.text
                 textItem.wrapMode: Text.Wrap
-                textItem.textFormat: Text.PlainText
                 leading: Kirigami.Icon { source: modelData.icon; implicitWidth: Kirigami.Units.iconSizes.smallMedium; implicitHeight: implicitWidth }
             }
         }

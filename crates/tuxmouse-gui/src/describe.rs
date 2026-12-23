@@ -42,7 +42,7 @@ pub fn action(a: &ButtonAction, cfg: Option<&DeviceConfig>) -> String {
             let name = cfg
                 .and_then(|c| c.macros.get(usize::from(*slot)))
                 .map(|m| m.name.clone())
-                .unwrap_or_else(|| format!("Macro {}", slot + 1));
+                .unwrap_or_else(|| format!("Macro {}", usize::from(*slot) + 1));
             format!("Macro: {name} ({})", repeat_label(*repeat))
         }
         ButtonAction::Disabled => "Disabled".into(),
@@ -115,6 +115,15 @@ mod tests {
         let mut cfg = fake::default_config(&fake::M811);
         cfg.dpi.stages[0].x = 1234;
         assert!(validate(&cfg, &fake::M811, true, None).is_err());
+    }
+
+    #[test]
+    fn describes_the_last_macro_slot() {
+        let a = ButtonAction::Macro {
+            slot: u8::MAX,
+            repeat: MacroRepeat::Times(1),
+        };
+        assert_eq!(action(&a, None), "Macro: Macro 256 (once)");
     }
 
     #[test]

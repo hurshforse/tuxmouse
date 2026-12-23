@@ -52,7 +52,7 @@ Kirigami.ApplicationWindow {
 
     Backend {
         id: backendObject
-        onToast: message => root.showPassiveNotification(message, message.length > 80 ? 8000 : 3500)
+        onToast: message => root.showPassiveNotification(root.plain(message), message.length > 80 ? 8000 : 3500)
     }
 
     // The dongle sends no notification for DPI changes: poll the active stage
@@ -278,11 +278,15 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // For labels whose textFormat cannot be set: a zero-width space after "<"
+    // keeps Qt from treating names out of profile files as rich text.
+    function plain(text) { return text.replace(/</g, "<\u200b"); }
+
     property var confirmCallback: null
     function confirm(title, text, okText, okIcon, callback) {
         confirmCallback = callback;
         confirmDialog.title = title;
-        confirmDialog.subtitle = text;
+        confirmDialog.subtitle = plain(text);
         confirmOk.text = okText;
         confirmOk.icon.name = okIcon;
         confirmDialog.open();

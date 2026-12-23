@@ -1,7 +1,7 @@
 //! udev hotplug monitor for hidraw nodes.
 
 use crate::HalError;
-use crate::discovery::{HidNodeInfo, SupportedId, matches_filter, node_from_device};
+use crate::discovery::{HidNodeInfo, SupportedId, node_from_device};
 use nix::poll::{PollFd, PollFlags, PollTimeout};
 use nix::sys::eventfd::{EfdFlags, EventFd};
 use std::os::fd::{AsFd, BorrowedFd};
@@ -132,8 +132,8 @@ fn run(
         }
         for event in socket.iter() {
             let ev = match event.event_type() {
-                udev::EventType::Add => match node_from_device(&event) {
-                    Some(n) if matches_filter(n.vid, n.pid, filter) => {
+                udev::EventType::Add => match node_from_device(&event, filter) {
+                    Some(n) => {
                         known.insert(n.devnode.clone());
                         HotplugEvent::Added(n)
                     }

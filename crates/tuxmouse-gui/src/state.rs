@@ -304,11 +304,11 @@ impl Controller {
 
     pub fn update_settings(&mut self, f: impl FnOnce(&mut GuiSettings)) {
         f(&mut self.s.settings);
-        if self.persist
-            && let Err(e) = (self.save)(&self.s.settings)
-        {
-            self.log(format!("could not save settings: {e}"));
-            self.toast(format!("Could not save settings: {e}"));
+        if self.persist {
+            if let Err(e) = (self.save)(&self.s.settings) {
+                self.log(format!("could not save settings: {e}"));
+                self.toast(format!("Could not save settings: {e}"));
+            }
         }
         self.changes.settings = true;
     }
@@ -479,19 +479,18 @@ impl Controller {
                 let clean = s.working.is_none() || s.working == s.device;
                 s.take_read(&cfg);
                 // Default profile: loaded into the working copy on connect.
-                if load_default
-                    && clean
-                    && let Some(name) = s.settings.default_profile.clone()
-                {
-                    let model_id = s.model.map(|m| m.id);
-                    let prof = s
-                        .profiles
-                        .iter()
-                        .find(|p| p.name == name && Some(p.model_id.as_str()) == model_id)
-                        .filter(|p| p.config.buttons.len() == cfg.buttons.len())
-                        .map(|p| p.config.clone());
-                    if prof.is_some() {
-                        s.working = prof;
+                if load_default && clean {
+                    if let Some(name) = s.settings.default_profile.clone() {
+                        let model_id = s.model.map(|m| m.id);
+                        let prof = s
+                            .profiles
+                            .iter()
+                            .find(|p| p.name == name && Some(p.model_id.as_str()) == model_id)
+                            .filter(|p| p.config.buttons.len() == cfg.buttons.len())
+                            .map(|p| p.config.clone());
+                        if prof.is_some() {
+                            s.working = prof;
+                        }
                     }
                 }
                 s.device = Some(*cfg);
@@ -706,7 +705,8 @@ impl Controller {
         } else {
             "Experimental features disabled"
         });
-        if !self.fake && self.s.model.is_some() {
+        // Also without a mouse: the worker would keep the old value.
+        if !self.fake {
             let sim = self.simulate;
             return Some(self.restart(sim, true));
         }
@@ -1077,6 +1077,20 @@ mod tests {
         assert_eq!(c.s.device.as_ref(), Some(read));
         assert_eq!(c.s.working.as_ref(), Some(&expected));
         assert!(c.s.base.is_none());
+    }
+
+    #[test]
+    fn experimental_toggle_restarts_the_worker_without_a_mouse() {
+        let mut c = ctl();
+        let rx = with_channel(&mut c);
+        assert!(matches!(
+            c.set_experimental(true),
+            Some(Start::Worker {
+                experimental: true,
+                ..
+            })
+        ));
+        assert!(matches!(rx.try_recv(), Ok(Command::Shutdown)));
     }
 
     #[test]
