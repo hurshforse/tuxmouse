@@ -4,6 +4,43 @@ All notable changes to TuxMouse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+* With `TUXMOUSE_SIMULATE=1` set, `tuxmousectl list`, `descriptor` and `probe` refuse to run, as they do with
+  `--simulate`.
+* The message for an unexpected reply from the mouse no longer claims that nothing was changed.
+* `tuxmousectl set lighting --help` no longer lists `colorfulsteady`, which this model refuses. Lighting effects
+  the model does not offer are refused with a plain message.
+
+### Fixed
+
+* Unplugging the mouse keeps unsaved edits in memory instead of discarding them. **Retry** and **Try the
+  Simulator** keep them too.
+* `tuxmousectl` honours `TUXMOUSE_SIMULATE=1`. Before, the variable was ignored and commands reached the real
+  mouse.
+* Saving a profile never overwrites a file that cannot be read or that holds a different profile. Profile files
+  copied in by hand no longer create duplicate profile names.
+* An unparseable `settings.json` is kept as `settings.json.bad` (then `.bad-2` and so on) before it is replaced.
+  A failed settings save shows a message.
+* Key specs: keypad symbols bind the right key (`keypad-` is Keypad minus, `keypad/` is Keypad divide). The new
+  names `keypadplus`, `keypadminus`, `keypadmultiply` and `keypaddivide` work. Empty keys such as `key:ctrl++`
+  and extra `:` fields are errors instead of being ignored.
+* Choosing the current Type or Playback of a button again no longer resets its settings. Choosing another button
+  cancels a key recording in progress.
+* Removing macros in the app says that the mouse keeps its trailing macro slots, instead of reporting success.
+* The default profile is not loaded over the mouse's settings after Retry or after toggling experimental features.
+  It still loads when the mouse connects.
+* A DPI lock value outside the mouse's range is refused before the confirmation prompt.
+* USB stalls are retried. A mouse that fails right after connecting is tried once and no longer causes endless
+  reconnects. A restarted worker waits for the previous one to finish before it opens the mouse.
+* Errors after a write has started say that the mouse may be partly updated, and to read it again.
+* `tuxmousectl export` notes when macros were not read (experimental features are off), and warns about buttons
+  that run a macro the file does not contain.
+* Start on login works when it is turned on after a package upgrade, while the app is running.
+* The mouse drawing shows the shading on its buttons and thumb rest, which a script error had hidden.
+
 ## [0.1.0] - 2026-12-20
 
 First release, for Fedora 44. TuxMouse configures the Redragon M811 RGB Pro on Linux, from the `tuxmouse` Qt app

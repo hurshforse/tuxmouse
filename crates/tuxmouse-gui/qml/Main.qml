@@ -116,6 +116,8 @@ Kirigami.ApplicationWindow {
         root.quitAfterApply = false;
         if (!backend.dirty)
             root.reallyQuit();
+        else if (!root.onDevice)
+            quitDialog.open(); // lost the mouse meanwhile: offer Discard again
     }
     Connections {
         target: backend
@@ -194,7 +196,11 @@ Kirigami.ApplicationWindow {
                     quitDialog.close();
                     root.quitAfterApply = true;
                     backend.apply();
-                    applyQuitTimeout.restart();
+                    // Nothing had to be written: no busy phase will follow.
+                    if (backend.dirty)
+                        applyQuitTimeout.restart();
+                    else
+                        root.reallyQuit();
                 }
             },
             Kirigami.Action {

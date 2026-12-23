@@ -198,6 +198,8 @@ PageScroll {
                 Combo {
                     visible: page.spec && page.spec.cat === "multiFire"
                     text: "Mode"
+                    // Other click counts also show as "Double click": picking it sets 2.
+                    reselect: true
                     model: page.catalog.multiModes
                     selectedIndex: page.spec ? page.spec.multiMode : 0
                     onChosen: i => page.send({ multiMode: i, count: i >= 2 ? Math.max(2, page.spec.count) : page.spec.count })
@@ -265,7 +267,7 @@ PageScroll {
                     visible: page.spec && page.spec.cat === "macro" && page.cfg.macros.length > 0
                     text: "Macro"
                     model: page.cfg ? page.cfg.macros.map(m => m.name) : []
-                    selectedIndex: page.spec ? Math.min(page.spec.macroSlot, Math.max(0, page.cfg.macros.length - 1)) : 0
+                    selectedIndex: !page.spec ? 0 : page.spec.macroSlot < model.length ? page.spec.macroSlot : -1
                     onChosen: i => page.send({ macroSlot: i })
                 }
                 Combo {

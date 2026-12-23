@@ -510,13 +510,11 @@ impl qobject::Backend {
             let st = s.device.as_ref()?.dpi.stages.get(i)?;
             Some((i, st.x, view::hex(st.color)))
         });
-        let config = match (s.working.as_ref(), model) {
-            (Some(w), Some(m)) if ch.working || ch.device => {
-                Some(view::config_json(w, m).to_string())
-            }
-            (None, _) if ch.working || ch.device => Some("null".to_string()),
-            _ => None,
-        };
+        // Without a model (unplugged, unsaved edits kept) there is nothing to show.
+        let config = (ch.working || ch.device).then(|| match (s.working.as_ref(), model) {
+            (Some(w), Some(m)) => view::config_json(w, m).to_string(),
+            _ => "null".to_string(),
+        });
         let model_json = ch.device.then(|| {
             model
                 .map(|m| view::model_json(m).to_string())
@@ -538,7 +536,6 @@ impl qobject::Backend {
             .set_battery_percent(status.battery_percent.map(i32::from).unwrap_or(-1));
         self.as_mut().set_charging(status.charging == Some(true));
         self.as_mut().set_online(status.online);
-        self.as_mut().set_busy(busy);
         self.as_mut().set_status_message(QString::from(&last_error));
         if permission {
             // Checked again each time: the rule may have been installed
@@ -583,6 +580,8 @@ impl qobject::Backend {
         self.as_mut().sync_tray();
         // Last: QML switches pages on this, everything else is in place.
         self.as_mut().set_connected(connected);
+        // After `dirty` and `connected`: the quit prompt reads them when this changes.
+        self.as_mut().set_busy(busy);
     }
 
     /// Pushes the tray icon state to C++ when anything visible changed.
@@ -701,7 +700,7 @@ impl qobject::Backend {
 
     fn restart(mut self: Pin<&mut Self>, simulate: bool) {
         self.as_mut().stop_input();
-        let start = self.as_mut().ctl().restart(simulate, false);
+        let start = self.as_mut().ctl().restart(simulate, true);
         self.launch(start);
     }
 
@@ -804,6 +803,16 @@ impl qobject::Backend {
         let (Some(slot), Some(cat)) = (idx(slot), Cat::from_id(&String::from(cat))) else {
             return;
         };
+        // Re-picking the current type must not reset its settings.
+        let current = self
+            .ctl
+            .s
+            .working
+            .as_ref()
+            .and_then(|c| c.buttons.get(slot));
+        if current.is_some_and(|a| action::cat_of(a) == cat) {
+            return;
+        }
         if let Some(a) = action::default_for(cat) {
             self.set_action(slot, a);
         }
@@ -1254,14 +1263,14 @@ impl qobject::Backend {
     pub fn delete_profile(mut self: Pin<&mut Self>, name: &QString) {
         let name = String::from(name);
         let ctl = self.as_mut().ctl();
-        if let Err(e) = settings::delete_profile(&name) {
-            ctl.toast(format!("Could not delete: {e}"));
+        match settings::delete_profile(&name) {
+            Err(e) => ctl.toast(format!("Could not delete: {e}")),
+            Ok(()) => ctl.update_settings(|s| {
+                if s.default_profile.as_deref() == Some(name.as_str()) {
+                    s.default_profile = None;
+                }
+            }),
         }
-        ctl.update_settings(|s| {
-            if s.default_profile.as_deref() == Some(name.as_str()) {
-                s.default_profile = None;
-            }
-        });
         ctl.reload_profiles();
         self.sync();
     }

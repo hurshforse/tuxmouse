@@ -14,10 +14,12 @@ pub fn load_settings() -> GuiSettings {
     })
 }
 
-pub fn save_settings(s: &GuiSettings) {
-    if let Err(e) = s.save_default() {
-        log::warn!("could not save settings: {e}");
-    }
+pub fn save_settings(s: &GuiSettings) -> Result<(), String> {
+    save_to(s, &GuiSettings::default_path())
+}
+
+fn save_to(s: &GuiSettings, path: &Path) -> Result<(), String> {
+    s.save(path).map_err(|e| e.to_string())
 }
 
 fn library() -> ProfileLibrary {
@@ -88,5 +90,20 @@ mod tests {
         assert_eq!(unique_name("Game", &taken), "Game (3)");
         assert_eq!(unique_name("Work", &taken), "Work");
         assert!(!unique_name("Game!", &["Game".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn save_failures_are_returned() {
+        let dir =
+            std::env::temp_dir().join(format!("tuxmouse-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("file");
+        std::fs::write(&file, b"").unwrap();
+        let s = GuiSettings::default();
+        assert!(save_to(&s, &dir.join("settings.json")).is_ok());
+        // The parent is a regular file.
+        assert!(save_to(&s, &file.join("settings.json")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

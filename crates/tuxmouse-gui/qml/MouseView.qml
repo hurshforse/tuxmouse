@@ -144,19 +144,20 @@ Item {
                     PathSvg { path: modelData.path }
                 }
                 ShapePath {
+                    id: shading
                     readonly property bool panel: modelData.kind === "panel"
                     readonly property bool cap: modelData.kind === "cap"
                     strokeColor: "transparent"
                     fillGradient: LinearGradient {
-                        x1: panel ? 20 : 45
-                        x2: panel ? 84 : 45
-                        y1: panel ? 8 : 0
-                        y2: panel ? 75 : 100
+                        x1: shading.panel ? 20 : 45
+                        x2: shading.panel ? 84 : 45
+                        y1: shading.panel ? 8 : 0
+                        y2: shading.panel ? 75 : 100
                         GradientStop { position: 0; color: "#30000000" }
                         GradientStop { position: 0.65; color: "#30ffffff" }
                         GradientStop { position: 1; color: "#48000000" }
                     }
-                    PathSvg { path: panel || cap || modelData.kind === "rest" ? modelData.path : "" }
+                    PathSvg { path: shading.panel || shading.cap || modelData.kind === "rest" ? modelData.path : "" }
                 }
             }
         }

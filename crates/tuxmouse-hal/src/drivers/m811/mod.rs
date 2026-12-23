@@ -97,6 +97,17 @@ impl Timing {
     };
 }
 
+/// Marks a protocol error from verifying a write: earlier writes (or this one) may
+/// already have landed.
+fn after_write(e: HalError) -> HalError {
+    match e {
+        HalError::Protocol(m) => HalError::Protocol(format!(
+            "{m}; the mouse may be partly updated, re-read it before trying again"
+        )),
+        other => other,
+    }
+}
+
 pub struct M811Driver {
     transport: Box<dyn Transport>,
     conn: ConnectionMode,
@@ -504,18 +515,18 @@ impl MouseDriver for M811Driver {
         if !codec::general_equivalent(&new_general, &cur_general) {
             self.send_data(general_op(self.conn), &new_general)?;
             std::thread::sleep(self.timing.write_settle);
-            let back = self.read_general_raw()?;
+            let back = self.read_general_raw().map_err(after_write)?;
             if !codec::general_equivalent(&new_general, &back) {
-                return Err(HalError::Protocol(
+                return Err(after_write(HalError::Protocol(
                     "general block verification failed: device did not keep the written values"
                         .into(),
-                ));
+                )));
             }
         }
         for (idx, rec) in macro_writes {
             self.send_data(OP_MACRO_WRITE, &rec)?;
             std::thread::sleep(self.timing.write_settle);
-            let back = self.read_data(OP_MACRO_READ, idx)?;
+            let back = self.read_data(OP_MACRO_READ, idx).map_err(after_write)?;
             // data[0] of the reply is not hardware-confirmed (the vendor app drops it);
             // log it and compare the payload only.
             log::debug!(
@@ -523,20 +534,20 @@ impl MouseDriver for M811Driver {
                 back.first().copied().unwrap_or(0)
             );
             if back.len() < rec.len() || back[1..rec.len()] != rec[1..] {
-                return Err(HalError::Protocol(format!(
+                return Err(after_write(HalError::Protocol(format!(
                     "macro {idx} verification failed"
-                )));
+                ))));
             }
         }
         if new_matrix[..MATRIX_LEN] != cur_matrix[..MATRIX_LEN] {
             self.send_data(matrix_op(self.conn), &new_matrix)?;
             std::thread::sleep(self.timing.write_settle);
-            let back = self.read_matrix_raw()?;
+            let back = self.read_matrix_raw().map_err(after_write)?;
             if back[..MATRIX_LEN] != new_matrix[..MATRIX_LEN] {
-                return Err(HalError::Protocol(
+                return Err(after_write(HalError::Protocol(
                     "button matrix verification failed: device did not keep the written values"
                         .into(),
-                ));
+                )));
             }
         }
         if self.experimental {

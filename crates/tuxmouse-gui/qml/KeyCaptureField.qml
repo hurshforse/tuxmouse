@@ -13,7 +13,9 @@ FocusScope {
     property int slot: 0
     property int mode: 0
     property var chips: []
-    readonly property bool active: backend.capturing && catcher.activeFocus
+    readonly property bool active: !!backend && backend.capturing && catcher.activeFocus
+    // A recording belongs to the button it was started on.
+    onSlotChanged: if (active) backend.captureCancel()
 
     implicitWidth: row.implicitWidth
     implicitHeight: row.implicitHeight
@@ -81,6 +83,6 @@ FocusScope {
             field.backend.captureRelease(event.nativeScanCode, event.isAutoRepeat);
             event.accepted = true;
         }
-        onActiveFocusChanged: if (!activeFocus && field.backend.capturing) field.backend.captureCancel()
+        onActiveFocusChanged: if (!activeFocus && field.backend && field.backend.capturing) field.backend.captureCancel()
     }
 }

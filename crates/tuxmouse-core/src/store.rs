@@ -5,6 +5,7 @@
 
 use crate::profile::{ProfileError, ProfileFile};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -30,6 +31,8 @@ pub enum StoreError {
     NotFound(String),
     #[error("a profile named {0:?} already exists")]
     AlreadyExists(String),
+    #[error("{path}: not overwritten: {reason}")]
+    NotOverwritten { path: PathBuf, reason: String },
 }
 
 fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
@@ -300,23 +303,27 @@ impl ProfileLibrary {
         })
     }
 
-    /// Saves (creating or overwriting) the profile under its own `name`.
+    /// Saves (creating or overwriting) the profile under its own `name`, in the
+    /// file that already holds that name if there is one. A file that is not a
+    /// readable profile, or holds a different profile, is left alone.
     pub fn save(&self, profile: &ProfileFile) -> Result<PathBuf, StoreError> {
-        let path = self.path_for(&profile.name)?;
-        atomic_write(&path, profile.to_json_pretty().as_bytes())?;
+        let path = self.resolve(&profile.name)?;
+        check_replaceable(&path, &profile.name)?;
+        write_profile(&path, profile)?;
         Ok(path)
     }
 
     /// Renames a profile. Fails if `new_name` is taken by a different profile.
     pub fn rename(&self, old: &str, new: &str) -> Result<(), StoreError> {
         let old_path = self.resolve(old)?;
-        let new_path = self.path_for(new)?;
         let mut p = self.load_path(&old_path, old)?;
+        let new_path = self.resolve(new)?;
         if old_path != new_path && new_path.exists() {
             return Err(StoreError::AlreadyExists(new.to_string()));
         }
         p.name = new.trim().to_string();
-        self.save(&p)?;
+        // Not `save`: the old and new names may share a file.
+        write_profile(&new_path, &p)?;
         if old_path != new_path {
             fs::remove_file(&old_path).map_err(io_err(&old_path))?;
         }
@@ -326,8 +333,7 @@ impl ProfileLibrary {
     /// Copies a profile under a new name. Fails if the new name is taken.
     pub fn duplicate(&self, name: &str, new_name: &str) -> Result<ProfileFile, StoreError> {
         let mut p = self.load(name)?;
-        let new_path = self.path_for(new_name)?;
-        if new_path.exists() {
+        if self.resolve(new_name)?.exists() {
             return Err(StoreError::AlreadyExists(new_name.to_string()));
         }
         p.name = new_name.trim().to_string();
@@ -356,12 +362,17 @@ impl ProfileLibrary {
         })?;
         let base = p.name.trim().to_string();
         sanitize_name(&base)?;
+        let taken: HashSet<String> = self
+            .list()?
+            .into_iter()
+            .map(|e| e.name.trim().to_string())
+            .collect();
         let mut candidate = base.clone();
         let mut n = 2;
         // Shorten the base so that the suffix survives sanitisation's length cap
         // (otherwise every candidate would map to the same file).
         let short = truncate_bytes(&base, MAX_STEM_BYTES - 16).trim_end();
-        while self.path_for(&candidate)?.exists() {
+        while taken.contains(&candidate) || self.path_for(&candidate)?.exists() {
             if n > 10_000 {
                 return Err(StoreError::AlreadyExists(base));
             }
@@ -377,6 +388,30 @@ impl ProfileLibrary {
     pub fn export(&self, name: &str, path: &Path) -> Result<(), StoreError> {
         let p = self.load(name)?;
         atomic_write(path, p.to_json_pretty().as_bytes())
+    }
+}
+
+fn write_profile(path: &Path, profile: &ProfileFile) -> Result<(), StoreError> {
+    atomic_write(path, profile.to_json_pretty().as_bytes())
+}
+
+/// Fails unless `path` is free or holds a profile that is the same as `name`.
+fn check_replaceable(path: &Path, name: &str) -> Result<(), StoreError> {
+    let refuse = |reason: String| {
+        Err(StoreError::NotOverwritten {
+            path: path.to_path_buf(),
+            reason,
+        })
+    };
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return refuse(format!("the existing file cannot be read ({e})")),
+    };
+    match ProfileFile::from_json(&text) {
+        Ok(p) if sanitize_name(&p.name).ok() == sanitize_name(name).ok() => Ok(()),
+        Ok(p) => refuse(format!("it holds a different profile, {:?}", p.name)),
+        Err(e) => refuse(format!("the existing file is not a valid profile ({e})")),
     }
 }
 
@@ -455,7 +490,10 @@ impl AppSettings {
         }
     }
 
+    /// Writes the settings. An existing file that does not parse is first kept
+    /// as `<name>.bad` (`.bad-2`, ...).
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+        preserve_unparseable(path)?;
         let json =
             serde_json::to_string_pretty(self).expect("settings serialisation is infallible");
         atomic_write(path, json.as_bytes())
@@ -475,6 +513,50 @@ impl AppSettings {
     }
 }
 
+/// Copies a settings file that does not parse to a new name next to it.
+fn preserve_unparseable(path: &Path) -> Result<(), StoreError> {
+    let old = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_err(path)(e)),
+    };
+    if serde_json::from_slice::<AppSettings>(&old).is_ok() {
+        return Ok(());
+    }
+    let perms = fs::metadata(path).map_err(io_err(path))?.permissions();
+    for n in 1..=1000 {
+        let mut name = path.as_os_str().to_owned();
+        name.push(if n == 1 {
+            ".bad".to_string()
+        } else {
+            format!(".bad-{n}")
+        });
+        let backup = PathBuf::from(name);
+        // `create_new` never clobbers an earlier copy.
+        let mut f = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_err(&backup)(e)),
+        };
+        return f
+            .set_permissions(perms)
+            .and_then(|()| f.write_all(&old))
+            .and_then(|()| f.sync_all())
+            .map_err(|e| {
+                let _ = fs::remove_file(&backup);
+                io_err(&backup)(e)
+            });
+    }
+    Err(StoreError::Settings {
+        path: path.to_path_buf(),
+        message: "not overwritten: too many .bad copies already exist".into(),
+    })
+}
+
 /// Case-insensitive wildcard match: `*` matches any run (including empty),
 /// `?` matches exactly one character. An empty pattern matches nothing.
 pub fn glob_match_ci(pattern: &str, text: &str) -> bool {
@@ -486,13 +568,13 @@ pub fn glob_match_ci(pattern: &str, text: &str) -> bool {
     let (mut pi, mut ti) = (0, 0);
     let (mut star, mut mark) = (None, 0);
     while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
+        if pi < p.len() && p[pi] == '*' {
             star = Some(pi);
             mark = ti;
             pi += 1;
+        } else if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
         } else if let Some(s) = star {
             pi = s + 1;
             mark += 1;
@@ -754,6 +836,8 @@ mod tests {
         assert!(glob_match_ci("a?c", "abc"));
         assert!(!glob_match_ci("a?c", "ac"));
         assert!(glob_match_ci("*", ""));
+        // A literal '*' in the text must not consume the wildcard.
+        assert!(glob_match_ci("*b", "*ab"));
         assert!(glob_match_ci("a*b*c", "aXXbYYc"));
         assert!(!glob_match_ci("a*b*c", "aXXbYY"));
         assert!(glob_match_ci("**x", "x"));
@@ -827,5 +911,93 @@ mod tests {
             AppSettings::load(&path),
             Err(StoreError::Settings { .. })
         ));
+    }
+
+    #[test]
+    fn save_refuses_to_clobber_other_files() {
+        let s = Scratch::new("clob");
+        let lib = ProfileLibrary::new(s.path());
+        for (file, content) in [
+            ("broken", "{ nope".to_string()),
+            ("foo", prof("Bar").to_json_pretty()),
+        ] {
+            let path = s.path().join(format!("{file}.json"));
+            fs::write(&path, &content).unwrap();
+            assert!(matches!(
+                lib.save(&prof(file)),
+                Err(StoreError::NotOverwritten { .. })
+            ));
+            assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        }
+        fs::create_dir(s.path().join("dir.json")).unwrap();
+        assert!(matches!(
+            lib.save(&prof("dir")),
+            Err(StoreError::NotOverwritten { .. })
+        ));
+        // Names that sanitise alike are still the same profile.
+        lib.save(&prof("a_b")).unwrap();
+        lib.save(&prof("a/b")).unwrap();
+        assert_eq!(lib.load("a/b").unwrap().name, "a/b");
+    }
+
+    #[test]
+    fn save_updates_the_file_that_holds_the_name() {
+        let s = Scratch::new("upd");
+        let lib = ProfileLibrary::new(s.path());
+        let foo = s.path().join("foo.json");
+        fs::write(&foo, prof("Bar").to_json_pretty()).unwrap();
+        let mut p = prof("Bar");
+        p.description = "changed".into();
+        assert_eq!(lib.save(&p).unwrap(), foo);
+        assert!(!s.path().join("Bar.json").exists());
+        assert_eq!(lib.load("Bar").unwrap(), p);
+        // Renaming to itself must not touch an unrelated `Bar.json`.
+        fs::write(s.path().join("Bar.json"), "{ nope").unwrap();
+        lib.rename("Bar", " Bar ").unwrap();
+        assert_eq!(
+            fs::read_to_string(s.path().join("Bar.json")).unwrap(),
+            "{ nope"
+        );
+        assert_eq!(lib.load("Bar").unwrap(), p);
+    }
+
+    #[test]
+    fn name_clashes_are_found_in_differently_named_files() {
+        let s = Scratch::new("clash");
+        let lib = ProfileLibrary::new(s.path().join("lib"));
+        lib.save(&prof("one")).unwrap();
+        fs::write(lib.dir().join("foo.json"), prof("Bar").to_json_pretty()).unwrap();
+        assert!(matches!(
+            lib.rename("one", "Bar"),
+            Err(StoreError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            lib.duplicate("one", "Bar"),
+            Err(StoreError::AlreadyExists(_))
+        ));
+        let src = s.path().join("in.json");
+        fs::write(&src, prof("Bar").to_json_pretty()).unwrap();
+        assert_eq!(lib.import(&src).unwrap().name, "Bar (2)");
+        // Case change still works.
+        lib.rename("Bar", "BAR").unwrap();
+        assert!(!lib.dir().join("foo.json").exists());
+        assert_eq!(lib.load("BAR").unwrap().name, "BAR");
+    }
+
+    #[test]
+    fn saving_settings_preserves_an_unparseable_file() {
+        let s = Scratch::new("bad");
+        let path = s.path().join("settings.json");
+        let bad = |n: &str| s.path().join(format!("settings.json{n}"));
+        fs::write(&path, "{ first").unwrap();
+        AppSettings::default().save(&path).unwrap();
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        AppSettings::default().save(&path).unwrap();
+        assert_eq!(fs::read(bad(".bad")).unwrap(), b"{ first");
+        assert_eq!(fs::read(bad(".bad-2")).unwrap(), [0xff, 0xfe]);
+        assert_eq!(AppSettings::load(&path).unwrap(), AppSettings::default());
+        // A good file is not copied.
+        AppSettings::default().save(&path).unwrap();
+        assert!(!bad(".bad-3").exists());
     }
 }

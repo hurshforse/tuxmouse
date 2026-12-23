@@ -66,10 +66,9 @@ pub struct State {
     pub profiles: Vec<StoredProfile>,
     /// Rolling log shown in diagnostics.
     pub log: Vec<String>,
-    /// Set by [`State::forget_device`] when kept edits did not touch the
-    /// macros: the next read's macros replace the working copy's (they can
-    /// differ when experimental features were toggled).
-    pub follow_macros: bool,
+    /// The device copy that kept edits were made against, set by
+    /// [`State::forget_device`] until the next read.
+    pub base: Option<DeviceConfig>,
 }
 
 impl State {
@@ -82,31 +81,31 @@ impl State {
     /// a clean copy is dropped so it follows the next read (whose content can
     /// differ, e.g. macros are only read with experimental features on).
     pub fn forget_device(&mut self, keep_edits: bool) {
-        let dirty = self.dirty();
-        self.follow_macros = false;
-        if keep_edits && dirty {
-            self.follow_macros = match (&self.working, &self.device) {
-                (Some(w), Some(d)) => w.macros == d.macros,
-                _ => false,
-            };
+        if keep_edits && self.dirty() {
+            // Forgotten twice in a row: there is no device copy any more and
+            // the earlier base still holds.
+            if let Some(d) = self.device.take() {
+                self.base = Some(d);
+            }
         } else {
             self.working = None;
+            self.base = None;
         }
         self.device = None;
     }
 
-    /// Takes a freshly read configuration: follows it unless the working
-    /// copy holds unsaved edits.
+    /// Takes a freshly read configuration: follows it, carrying over only
+    /// what the user edited. Restoring the whole working copy would write
+    /// stale values over changes made on the mouse, or one connection mode's
+    /// settings over the other's.
     fn take_read(&mut self, cfg: &DeviceConfig) {
-        let clean = self.working.is_none() || self.working == self.device;
-        if clean {
-            self.working = Some(cfg.clone());
-        } else if self.follow_macros
-            && let Some(w) = self.working.as_mut()
-        {
-            w.macros = cfg.macros.clone();
-        }
-        self.follow_macros = false;
+        let base = self.base.take().or_else(|| self.device.clone());
+        self.working = Some(match (self.working.take(), base) {
+            (Some(w), Some(base)) => rebase(&base, w, cfg),
+            // Edits made without ever reading the mouse: keep them whole.
+            (Some(w), None) => w,
+            (None, _) => cfg.clone(),
+        });
     }
 
     /// Active DPI stage of the mouse (index), if known.
@@ -114,9 +113,46 @@ impl State {
         self.device.as_ref().map(|d| d.dpi.current)
     }
 
+    /// Whether the pages have something to edit: a mouse that has been read.
+    /// Kept edits alone (not read again yet) do not count.
     pub fn has_config(&self) -> bool {
-        self.model.is_some() && self.working.is_some()
+        self.model.is_some() && self.device.is_some() && self.working.is_some()
     }
+}
+
+/// Applies the edits `base -> work` to the fresh read, field by field like the
+/// driver's merge on write.
+fn rebase(base: &DeviceConfig, work: DeviceConfig, fresh: &DeviceConfig) -> DeviceConfig {
+    let mut out = fresh.clone();
+    if work.polling_rate != base.polling_rate {
+        out.polling_rate = work.polling_rate;
+    }
+    let stage_picked = work.dpi.current != base.dpi.current;
+    if work.dpi.stages != base.dpi.stages || work.dpi.xy_independent != base.dpi.xy_independent {
+        out.dpi = work.dpi;
+        if !stage_picked && fresh.dpi.current < out.dpi.stages.len() {
+            out.dpi.current = fresh.dpi.current;
+        }
+    } else if stage_picked && work.dpi.current < out.dpi.stages.len() {
+        out.dpi.current = work.dpi.current;
+    }
+    if work.lighting.effect != base.lighting.effect {
+        out.lighting.effect = work.lighting.effect;
+    }
+    for (effect, params) in work.lighting.params {
+        if base.lighting.params.get(&effect) != Some(&params) {
+            out.lighting.params.insert(effect, params);
+        }
+    }
+    for (i, (action, slot)) in work.buttons.into_iter().zip(&mut out.buttons).enumerate() {
+        if base.buttons.get(i) != Some(&action) {
+            *slot = action;
+        }
+    }
+    if work.macros != base.macros {
+        out.macros = work.macros;
+    }
+    out
 }
 
 /// Adopts a device-side stage change into `cfg` if its `current` still
@@ -141,6 +177,9 @@ pub struct Controller {
     pending_apply: Option<DeviceConfig>,
     /// A factory reset was sent; its `Applied` commits nothing.
     reset_pending: bool,
+    /// The next read is a genuine connect (startup, replug, starting the
+    /// simulator): load the default profile on top of it.
+    load_default: bool,
     /// `TUXMOUSE_GUI_FAKE`: no worker at all, events are synthesised.
     fake: bool,
     changes: Changes,
@@ -149,6 +188,8 @@ pub struct Controller {
     clock: fn() -> String,
     /// Save settings changes to disk (off for headless screenshot runs).
     persist: bool,
+    /// Writes the settings file (replaced by tests).
+    save: fn(&GuiSettings) -> Result<(), String>,
 }
 
 /// What the Qt side has to do after [`Controller::restart`].
@@ -175,11 +216,13 @@ impl Controller {
             simulate: false,
             pending_apply: None,
             reset_pending: false,
+            load_default: true,
             fake,
             changes: Changes::default(),
             toasts: Vec::new(),
             clock: || String::new(),
             persist: true,
+            save: settings::save_settings,
         }
     }
 
@@ -250,8 +293,11 @@ impl Controller {
 
     pub fn update_settings(&mut self, f: impl FnOnce(&mut GuiSettings)) {
         f(&mut self.s.settings);
-        if self.persist {
-            settings::save_settings(&self.s.settings);
+        if self.persist
+            && let Err(e) = (self.save)(&self.s.settings)
+        {
+            self.log(format!("could not save settings: {e}"));
+            self.toast(format!("Could not save settings: {e}"));
         }
         self.changes.settings = true;
     }
@@ -282,8 +328,10 @@ impl Controller {
     /// Prepares a (re)start of the worker: bumps the generation (events of
     /// an older worker must be dropped by the caller), shuts the old worker
     /// down and resets the connection state. With `keep_edits` the unsaved
-    /// working copy survives (used when toggling experimental features).
+    /// working copy survives (Retry, the simulator, experimental features).
     pub fn restart(&mut self, simulate: bool, keep_edits: bool) -> Start {
+        // Starting the simulator connects a new mouse.
+        self.load_default |= simulate && !self.simulate;
         self.simulate = simulate;
         self.clear_pending();
         self.generation += 1;
@@ -388,8 +436,9 @@ impl Controller {
                 let s = &mut self.s;
                 s.link = Link::NoDevice;
                 s.model = None;
-                s.device = None;
-                s.working = None;
+                // Unsaved edits stay in memory until the mouse is back.
+                s.forget_device(true);
+                self.load_default = true;
                 s.busy = false;
                 s.status = DeviceStatus::default();
                 self.changes.device = true;
@@ -407,17 +456,19 @@ impl Controller {
             Event::Config(cfg) => {
                 self.log("configuration read");
                 let reset = self.reset_pending;
+                // A re-read (Retry, experimental toggle, reset) must not
+                // create edits the user did not make.
+                let load_default = std::mem::take(&mut self.load_default) && !reset;
                 let s = &mut self.s;
                 // Keep the user's unsaved edits; otherwise follow the device.
-                let first = s.device.is_none();
                 // After a factory reset the device holds defaults: follow it.
                 if reset {
                     s.working = None;
                 }
                 let clean = s.working.is_none() || s.working == s.device;
                 s.take_read(&cfg);
-                // Default profile: loaded into the working copy on first read.
-                if first
+                // Default profile: loaded into the working copy on connect.
+                if load_default
                     && clean
                     && let Some(name) = s.settings.default_profile.clone()
                 {
@@ -473,6 +524,10 @@ impl Controller {
                     self.s.device = Some(sent);
                     self.changes.working = true;
                     self.changes.stage = true;
+                } else if !self.fake {
+                    // An unrelated error dropped the pending copy: re-read
+                    // so the device copy catches up.
+                    self.send(Command::Refresh);
                 }
                 self.toast("Settings saved to the mouse");
             }
@@ -526,21 +581,37 @@ impl Controller {
     /// Validates and sends the working copy to the device. Returns the
     /// configuration to deliver back in fake mode (no worker).
     pub fn apply(&mut self) -> Option<DeviceConfig> {
-        let (Some(cfg), Some(model)) = (self.s.working.clone(), self.s.model) else {
+        let mut cfg = self.s.working.clone()?;
+        let Some(model) = self.s.model else {
+            self.toast("Connect the mouse first; your edits are kept");
+            return None;
+        };
+        let Some(device) = self.s.device.clone() else {
+            self.toast("The mouse has not been read yet; your edits are kept");
             return None;
         };
         let macros_known = self.s.settings.experimental_features || self.fake;
-        if let Err(e) = describe::validate(&cfg, model, macros_known, self.s.device.as_ref()) {
+        // The driver never clears macro slots past the end of the list it is
+        // given, so keep the device's trailing macros instead of pretending to
+        // delete them.
+        if macros_known && cfg.macros.len() < device.macros.len() {
+            let kept = device.macros.len() - cfg.macros.len();
+            cfg.macros
+                .extend_from_slice(&device.macros[cfg.macros.len()..]);
+            self.set_working(cfg.clone());
+            self.toast(format!(
+                "Removing macros from the mouse is not supported; \
+                 {kept} trailing macro slot(s) were left unchanged"
+            ));
+            if cfg == device {
+                return None;
+            }
+        }
+        if let Err(e) = describe::validate(&cfg, model, macros_known, Some(&device)) {
             self.toast(e);
             return None;
         }
-        let device_macros = self
-            .s
-            .device
-            .as_ref()
-            .map(|d| d.macros.clone())
-            .unwrap_or_default();
-        if let Err(e) = macro_edit::check_macros(&cfg.macros, &device_macros, macros_known) {
+        if let Err(e) = macro_edit::check_macros(&cfg.macros, &device.macros, macros_known) {
             self.toast(e);
             return None;
         }
@@ -759,7 +830,7 @@ mod tests {
         let w = s.working.as_ref().unwrap();
         assert_eq!(w.macros, read.macros);
         assert_eq!(w.dpi, work.dpi, "the user's edit is kept");
-        assert!(!s.follow_macros);
+        assert!(s.base.is_none());
     }
 
     #[test]
@@ -951,5 +1022,289 @@ mod tests {
         assert_eq!(c.s.working.as_ref().unwrap().dpi.current, target);
         assert!(!c.s.dirty());
         c.shutdown();
+    }
+
+    // ---- unsaved edits, default profile, macro removal, save errors ----
+
+    /// Some edit that does not touch the macros.
+    fn edit_rate(c: &mut Controller) {
+        assert!(c.edit(|w| crate::edits::set_polling_rate(w, &fake::M811, 500)));
+    }
+
+    /// `cfg` with changes made on the mouse: stage, effect and a side button.
+    fn changed_on_the_mouse(cfg: &DeviceConfig) -> DeviceConfig {
+        let mut m = cfg.clone();
+        m.dpi.current = (m.dpi.current + 1) % m.dpi.stages.len();
+        m.lighting.effect = *m
+            .lighting
+            .params
+            .keys()
+            .find(|e| **e != cfg.lighting.effect)
+            .unwrap();
+        m.buttons[5] = tuxmouse_core::model::ButtonAction::Disabled;
+        assert_ne!(m.buttons[5], cfg.buttons[5]);
+        m
+    }
+
+    fn replug(c: &mut Controller, read: &DeviceConfig) {
+        c.handle_event(Event::Connected {
+            model: fake::m811_model(),
+            connection: ConnectionMode::Wired,
+            devnode: PathBuf::from("/dev/null"),
+            simulated: true,
+        });
+        c.handle_event(Event::Config(Box::new(read.clone())));
+    }
+
+    /// Only the polling-rate edit of `edit_rate` differs from `read`.
+    fn assert_only_the_rate_differs(c: &Controller, read: &DeviceConfig) {
+        let mut expected = read.clone();
+        expected.polling_rate = tuxmouse_core::model::PollingRate::Hz500;
+        assert_ne!(&expected, read);
+        assert_eq!(c.s.device.as_ref(), Some(read));
+        assert_eq!(c.s.working.as_ref(), Some(&expected));
+        assert!(c.s.base.is_none());
+    }
+
+    #[test]
+    fn replug_carries_over_only_the_edits() {
+        for disconnects in [1, 2] {
+            let mut c = ctl();
+            let factory = connected(&mut c);
+            edit_rate(&mut c);
+            for _ in 0..disconnects {
+                c.handle_event(Event::Disconnected);
+                assert_eq!(c.s.base.as_ref(), Some(&factory));
+                assert!(c.s.dirty());
+            }
+            let read = changed_on_the_mouse(&factory);
+            replug(&mut c, &read);
+            assert_only_the_rate_differs(&c, &read);
+        }
+    }
+
+    #[test]
+    fn a_dirty_re_read_follows_changes_made_on_the_mouse() {
+        let mut c = ctl();
+        let factory = connected(&mut c);
+        edit_rate(&mut c);
+        // Sleep / wake, or "Re-read From Mouse".
+        c.handle_event(Event::Offline);
+        let read = changed_on_the_mouse(&factory);
+        c.handle_event(Event::Config(Box::new(read.clone())));
+        assert_only_the_rate_differs(&c, &read);
+    }
+
+    #[test]
+    fn a_read_that_matches_the_edits_is_clean() {
+        let mut c = ctl();
+        connected(&mut c);
+        edit_rate(&mut c);
+        let work = c.s.working.clone().unwrap();
+        c.handle_event(Event::Disconnected);
+        replug(&mut c, &work);
+        assert!(!c.s.dirty());
+    }
+
+    #[test]
+    fn edited_macros_are_kept_and_untouched_ones_follow() {
+        let mut c = ctl();
+        let dev = with_macros(&mut c);
+        let mut read = dev.clone();
+        read.macros[1].name = "changed".into();
+
+        edit_rate(&mut c);
+        c.handle_event(Event::Config(Box::new(read.clone())));
+        assert_eq!(c.s.working.as_ref().unwrap().macros, read.macros);
+
+        c.edit(|w| {
+            w.macros[0].name = "mine".into();
+            true
+        });
+        let work = c.s.working.as_ref().unwrap().macros.clone();
+        c.handle_event(Event::Disconnected);
+        replug(&mut c, &dev);
+        assert_eq!(c.s.working.as_ref().unwrap().macros, work);
+    }
+
+    #[test]
+    fn rebase_treats_dpi_like_the_driver() {
+        let base = fake::default_config(fake::m811_model());
+        let mut fresh = base.clone();
+        fresh.dpi.current = 2;
+        // Edited stages keep the stage the mouse shows...
+        let mut work = base.clone();
+        work.dpi.stages[0].x += 100;
+        let out = rebase(&base, work.clone(), &fresh);
+        assert_eq!(out.dpi.stages, work.dpi.stages);
+        assert_eq!(out.dpi.current, 2);
+        // ...unless the user picked one too.
+        work.dpi.current = 3;
+        assert_eq!(rebase(&base, work, &fresh).dpi.current, 3);
+    }
+
+    #[test]
+    fn unplugging_drops_a_clean_copy() {
+        let mut c = ctl();
+        connected(&mut c);
+        c.handle_event(Event::Disconnected);
+        assert!(c.s.working.is_none());
+        assert!(!c.s.dirty());
+    }
+
+    #[test]
+    fn apply_without_a_readable_mouse_says_so() {
+        let mut c = ctl();
+        connected(&mut c);
+        let rx = with_channel(&mut c);
+        edit_rate(&mut c);
+        c.handle_event(Event::Disconnected);
+        assert!(c.apply().is_none());
+        assert!(c.take_toasts()[0].contains("Connect the mouse"));
+
+        // Connected again but not read yet.
+        c.handle_event(Event::Connected {
+            model: fake::m811_model(),
+            connection: ConnectionMode::Wired,
+            devnode: PathBuf::from("/dev/null"),
+            simulated: true,
+        });
+        assert!(!c.s.has_config(), "no pages before the read");
+        assert!(c.apply().is_none());
+        assert!(c.take_toasts()[0].contains("not been read"));
+        assert!(rx.try_recv().is_err());
+        assert!(c.s.dirty());
+    }
+
+    /// A controller with a default profile (500 Hz, unlike the device).
+    fn ctl_with_default() -> Controller {
+        let model = fake::m811_model();
+        let mut cfg = fake::default_config(model);
+        cfg.polling_rate = tuxmouse_core::model::PollingRate::Hz500;
+        let mut c = ctl();
+        c.s.profiles = vec![StoredProfile::new("Default".to_string(), "", model.id, cfg)];
+        c.s.settings.default_profile = Some("Default".into());
+        c
+    }
+
+    #[test]
+    fn default_profile_loads_on_genuine_connects() {
+        let mut c = ctl_with_default();
+        c.restart(false, true);
+        connected(&mut c);
+        assert!(c.s.dirty(), "startup");
+
+        c.revert();
+        c.handle_event(Event::Disconnected);
+        connected(&mut c);
+        assert!(c.s.dirty(), "replug");
+
+        c.revert();
+        c.restart(true, true);
+        connected(&mut c);
+        assert!(c.s.dirty(), "starting the simulator");
+    }
+
+    #[test]
+    fn default_profile_is_not_loaded_by_a_re_read() {
+        let mut c = ctl_with_default();
+        c.restart(false, true);
+        connected(&mut c);
+        c.revert();
+        // Retry.
+        c.restart(false, true);
+        connected(&mut c);
+        assert!(!c.s.dirty());
+        // Experimental toggle.
+        assert!(c.set_experimental(true).is_some());
+        connected(&mut c);
+        assert!(!c.s.dirty());
+    }
+
+    #[test]
+    fn default_profile_loads_on_a_retry_before_the_first_read() {
+        let mut c = ctl_with_default();
+        c.restart(false, true);
+        c.restart(false, true);
+        connected(&mut c);
+        assert!(c.s.dirty());
+    }
+
+    /// Connected with experimental features on and two macros on the mouse.
+    fn with_macros(c: &mut Controller) -> DeviceConfig {
+        let mut dev = connected(c);
+        for name in ["a", "b"] {
+            dev.macros.push(Macro {
+                name: name.into(),
+                events: vec![MacroEvent::KeyDown(4), MacroEvent::KeyUp(4)],
+            });
+        }
+        c.handle_event(Event::Config(Box::new(dev.clone())));
+        c.s.settings.experimental_features = true;
+        assert!(!c.s.dirty());
+        dev
+    }
+
+    #[test]
+    fn removing_macros_only_writes_nothing() {
+        let mut c = ctl();
+        let dev = with_macros(&mut c);
+        let rx = with_channel(&mut c);
+        c.edit(|w| {
+            w.macros.pop();
+            true
+        });
+        assert!(c.apply().is_none());
+        assert!(rx.try_recv().is_err());
+        assert!(c.pending_apply.is_none());
+        assert_eq!(c.s.working.as_ref(), Some(&dev));
+        assert!(!c.s.dirty());
+        let toasts = c.take_toasts();
+        assert!(toasts[0].contains("1 trailing macro slot(s)"), "{toasts:?}");
+    }
+
+    #[test]
+    fn removed_macros_are_padded_in_the_write() {
+        let mut c = ctl();
+        let dev = with_macros(&mut c);
+        let rx = with_channel(&mut c);
+        c.edit(|w| {
+            w.macros.clear();
+            true
+        });
+        edit_rate(&mut c);
+        c.apply();
+        let Ok(Command::Apply(sent)) = rx.try_recv() else {
+            panic!("expected an Apply");
+        };
+        assert_eq!(sent.macros, dev.macros);
+        assert_eq!(c.s.working.as_ref(), Some(&*sent));
+    }
+
+    #[test]
+    fn applied_after_an_unrelated_error_re_reads() {
+        let mut c = ctl();
+        connected(&mut c);
+        let rx = with_channel(&mut c);
+        edit_rate(&mut c);
+        c.apply();
+        let Ok(Command::Apply(sent)) = rx.try_recv() else {
+            panic!("expected an Apply");
+        };
+        c.handle_event(Event::Error("poll failed".into()));
+        c.handle_event(Event::Applied);
+        assert!(matches!(rx.try_recv(), Ok(Command::Refresh)));
+        c.handle_event(Event::Config(sent));
+        assert!(!c.s.dirty());
+    }
+
+    #[test]
+    fn a_failed_settings_save_is_reported() {
+        let mut c = ctl();
+        c.set_persist(true);
+        c.save = |_| Err("disk full".into());
+        c.update_settings(|s| s.close_to_tray = !s.close_to_tray);
+        assert_eq!(c.take_toasts(), vec!["Could not save settings: disk full"]);
+        assert!(c.take_changes().settings);
     }
 }

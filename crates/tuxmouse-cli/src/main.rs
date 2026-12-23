@@ -37,7 +37,8 @@ struct Cli {
     /// hidraw config node to use (default: auto-discover). Only for model-level commands.
     #[arg(long, global = true, value_name = "/dev/hidrawN")]
     device: Option<PathBuf>,
-    /// Use the built-in simulated M811 instead of hardware (state lives for one invocation).
+    /// Use the built-in simulated M811 instead of hardware, also enabled by TUXMOUSE_SIMULATE=1
+    /// (state lives for one invocation).
     #[arg(long, global = true)]
     simulate: bool,
     /// Skip the confirmation prompt for writes (required when stdin is not a terminal).
@@ -65,8 +66,7 @@ enum SetCmd {
     Polling { rate: String },
     /// Set the lighting effect and its parameters.
     Lighting {
-        /// colorfulstreaming, steady, breathing, neon, colorfulsteady (experimental),
-        /// flicker or off
+        /// colorfulstreaming, steady, breathing, neon, flicker or off
         effect: String,
         /// Effect speed, 0..=4 (effects that support it).
         #[arg(long)]
@@ -148,19 +148,20 @@ fn main() {
     } else {
         commands::Confirm::Ask
     };
+    let simulate = cli.simulate || std::env::var("TUXMOUSE_SIMULATE").is_ok_and(|v| v == "1");
     let opts = session::ConnectOpts {
         device: cli.device.as_deref(),
-        simulate: cli.simulate,
+        simulate,
         experimental: cli.experimental,
     };
-    if cli.simulate
+    if simulate
         && matches!(
             cli.cmd,
             Cmd::List | Cmd::Descriptor { .. } | Cmd::Probe { .. }
         )
     {
         eprintln!(
-            "error: --simulate does not apply to list, descriptor or probe: they always talk to real hidraw devices."
+            "error: --simulate (or TUXMOUSE_SIMULATE=1) does not apply to list, descriptor or probe: they always talk to real hidraw devices."
         );
         std::process::exit(2);
     }

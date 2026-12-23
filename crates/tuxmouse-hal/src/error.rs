@@ -35,9 +35,9 @@ impl HalError {
             Errno::EACCES | Errno::EPERM => HalError::PermissionDenied {
                 path: path.to_owned(),
             },
-            Errno::ENODEV | Errno::ENXIO | Errno::EPIPE | Errno::ESHUTDOWN => {
-                HalError::Disconnected
-            }
+            // EPIPE is deliberately absent: it is a USB control stall, not an unplug,
+            // and as `Io` it gets retried.
+            Errno::ENODEV | Errno::ENXIO | Errno::ESHUTDOWN => HalError::Disconnected,
             Errno::ENOENT => HalError::NotFound,
             Errno::ETIMEDOUT => HalError::Timeout,
             other => HalError::Io(std::io::Error::from_raw_os_error(other as i32)),
@@ -79,9 +79,13 @@ mod tests {
             HalError::from_errno(Errno::EPERM, p),
             HalError::PermissionDenied { .. }
         ));
-        for e in [Errno::ENODEV, Errno::ENXIO, Errno::EPIPE, Errno::ESHUTDOWN] {
+        for e in [Errno::ENODEV, Errno::ENXIO, Errno::ESHUTDOWN] {
             assert!(matches!(HalError::from_errno(e, p), HalError::Disconnected));
         }
+        assert!(matches!(
+            HalError::from_errno(Errno::EPIPE, p),
+            HalError::Io(e) if e.raw_os_error() == Some(Errno::EPIPE as i32)
+        ));
         assert!(matches!(
             HalError::from_errno(Errno::EIO, p),
             HalError::Io(_)

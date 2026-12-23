@@ -607,6 +607,25 @@ pub fn export(
         s.model.name,
         file.display()
     )?;
+    if !s.experimental && s.model.max_macros > 0 {
+        writeln!(
+            out,
+            "Note: macros were not read, so the file contains none (macros are experimental; use --experimental)"
+        )?;
+    }
+    for (i, a) in profile.config.buttons.iter().enumerate() {
+        if let ButtonAction::Macro { slot, .. } = a
+            && usize::from(*slot) >= profile.config.macros.len()
+        {
+            writeln!(
+                out,
+                "Warning: button {} ({}) runs macro {}, which the file does not contain.",
+                i + 1,
+                s.model.buttons.get(i).map_or("?", |b| b.name),
+                u32::from(*slot) + 1
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -993,6 +1012,34 @@ mod tests {
             .is_err()
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn export_notes_unread_macros() {
+        let dir = std::env::temp_dir().join(format!("tuxmousectl-macro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("m.json");
+        let mut s = simulated(0x002F, true).unwrap();
+        let mut cfg = s.driver.read_config().unwrap();
+        cfg.macros = vec![tuxmouse_core::model::Macro {
+            name: "m".into(),
+            events: vec![
+                tuxmouse_core::model::MacroEvent::KeyDown(0x04),
+                tuxmouse_core::model::MacroEvent::KeyUp(0x04),
+            ],
+        }];
+        cfg.buttons[8] = ButtonAction::Macro {
+            slot: 0,
+            repeat: tuxmouse_core::model::MacroRepeat::Times(1),
+        };
+        s.driver.write_config(&cfg).unwrap();
+        s.experimental = false;
+        s.driver.set_experimental(false);
+        let (r, o) = run(&mut s, |s, w| export(s, &file, None, Confirm::Yes, w));
+        r.unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(o.contains("macros were not read"), "{o}");
+        assert!(o.contains("button 9") && o.contains("runs macro 1"), "{o}");
     }
 
     #[test]

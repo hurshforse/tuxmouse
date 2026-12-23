@@ -126,7 +126,11 @@ PageScroll {
             text: "Default profile"
             description: "Loaded automatically when the mouse connects (not written until you apply)"
             model: ["None"].concat(page.names)
-            selectedIndex: page.prof && page.prof.defaultProfile ? page.names.indexOf(page.prof.defaultProfile) + 1 : 0
+            selectedIndex: {
+                if (!page.prof || !page.prof.defaultProfile) return 0;
+                const i = page.names.indexOf(page.prof.defaultProfile);
+                return i < 0 ? -1 : i + 1;
+            }
             onChosen: i => page.backend.setDefaultProfile(i === 0 ? "" : page.names[i - 1])
         }
     }

@@ -200,6 +200,11 @@ fn friendly_errors() {
     assert!(m.contains("sudo udevadm trigger --subsystem-match=hidraw --action=change"));
     assert!(m.contains("scripts/install-udev.sh"));
     assert!(friendly_error(&HalError::Timeout).contains("wake"));
+    let m = friendly_error(&HalError::Protocol("bad frame".into()));
+    assert!(
+        m.contains("bad frame") && !m.contains("Nothing was changed"),
+        "{m}"
+    );
 }
 
 /// Next event that is not Busy (ActiveStage included).

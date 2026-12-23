@@ -9,6 +9,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "io.github.tuxmouse.TuxMouse.desktop";
@@ -65,12 +66,25 @@ fn quote_arg(arg: &str) -> String {
     out.replace('\\', "\\\\").replace('%', "%%")
 }
 
+/// After a package upgrade `current_exe` reports the replaced binary as
+/// "… (deleted)"; a file really named like that is left alone.
+fn strip_deleted(exe: &Path) -> &Path {
+    if exe.exists() {
+        return exe;
+    }
+    exe.as_os_str()
+        .as_bytes()
+        .strip_suffix(b" (deleted)")
+        .map_or(exe, |b| Path::new(OsStr::from_bytes(b)))
+}
+
 /// The program part of `Exec`: `tuxmouse` when `$PATH` finds the running
 /// binary under that name, else the binary's absolute path.
 pub fn program_for(exe: Option<&Path>, path_var: Option<&OsStr>) -> String {
     let Some(exe) = exe else {
         return PROGRAM.to_string();
     };
+    let exe = strip_deleted(exe);
     let canon = |p: &Path| fs::canonicalize(p).ok();
     let me = canon(exe);
     let in_path = path_var.is_some_and(|pv| {
@@ -237,6 +251,25 @@ mod tests {
             format!("\"{}\"", exe2.display())
         );
         assert_eq!(program_for(None, None), "tuxmouse");
+    }
+
+    #[test]
+    fn deleted_suffix_of_a_replaced_binary_is_dropped() {
+        let t = TempConfig::new();
+        let exe = t.0.join(PROGRAM);
+        fs::write(&exe, b"").unwrap();
+        let gone = t.0.join("tuxmouse (deleted)");
+        assert_eq!(program_for(Some(&gone), Some(t.0.as_os_str())), "tuxmouse");
+        assert_eq!(
+            program_for(Some(&gone), None),
+            exe.to_string_lossy().into_owned()
+        );
+        // A file really called that keeps its name.
+        fs::write(&gone, b"").unwrap();
+        assert_eq!(
+            program_for(Some(&gone), None),
+            format!("\"{}\"", gone.display())
+        );
     }
 
     #[test]

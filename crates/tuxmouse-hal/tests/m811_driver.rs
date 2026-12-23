@@ -215,7 +215,76 @@ fn verification_failure_is_protocol_error() {
     let (mut d, _) = driver_with(Box::new(DropWrites(SimulatedM811::dongle())), 0x2f);
     let mut cfg = d.read_config().unwrap();
     cfg.polling_rate = PollingRate::Hz500;
-    assert!(matches!(d.write_config(&cfg), Err(HalError::Protocol(_))));
+    assert!(matches!(
+        d.write_config(&cfg),
+        Err(HalError::Protocol(m)) if m.contains("partly updated")
+    ));
+}
+
+/// Garbles every data reply once a data write has been sent.
+struct BadReadBack(SimulatedM811, bool);
+impl DeviceSim for BadReadBack {
+    fn on_set_feature(&mut self, data: &[u8]) -> Result<(), HalError> {
+        self.1 |= data[0] == 8;
+        self.0.on_set_feature(data)
+    }
+    fn on_get_feature(&mut self, buf: &mut [u8]) -> Result<usize, HalError> {
+        let n = self.0.on_get_feature(buf)?;
+        if self.1 && buf[0] == 8 {
+            buf[1] = 0;
+        }
+        Ok(n)
+    }
+    fn next_input(&mut self, buf: &mut [u8]) -> Option<usize> {
+        self.0.next_input(buf)
+    }
+}
+
+#[test]
+fn bad_read_back_reports_partial_update() {
+    let sim = BadReadBack(SimulatedM811::dongle(), false);
+    let (mut d, _) = driver_with(Box::new(sim), 0x2f);
+    let mut cfg = d.read_config().unwrap();
+    cfg.polling_rate = PollingRate::Hz500;
+    assert!(matches!(
+        d.write_config(&cfg),
+        Err(HalError::Protocol(m)) if m.contains("partly updated")
+    ));
+}
+
+/// Stalls (EPIPE) the first `.1` set-feature and the first `.2` get-feature calls.
+struct Stall(SimulatedM811, u32, u32);
+impl Stall {
+    fn check(left: &mut u32) -> Result<(), HalError> {
+        if *left == 0 {
+            return Ok(());
+        }
+        *left -= 1;
+        Err(std::io::Error::from_raw_os_error(nix::errno::Errno::EPIPE as i32).into())
+    }
+}
+impl DeviceSim for Stall {
+    fn on_set_feature(&mut self, data: &[u8]) -> Result<(), HalError> {
+        Self::check(&mut self.1)?;
+        self.0.on_set_feature(data)
+    }
+    fn on_get_feature(&mut self, buf: &mut [u8]) -> Result<usize, HalError> {
+        Self::check(&mut self.2)?;
+        self.0.on_get_feature(buf)
+    }
+    fn next_input(&mut self, buf: &mut [u8]) -> Option<usize> {
+        self.0.next_input(buf)
+    }
+}
+
+#[test]
+fn transient_stall_is_retried() {
+    let (mut d, _) = driver_with(Box::new(Stall(SimulatedM811::dongle(), 2, 2)), 0x2f);
+    d.read_config().unwrap();
+    // Three attempts in total, then the error surfaces.
+    let (mut d, log) = driver_with(Box::new(Stall(SimulatedM811::dongle(), 3, 0)), 0x2f);
+    assert!(matches!(d.read_config(), Err(HalError::Io(_))));
+    assert_eq!(outs(&log).len(), 3);
 }
 
 /// Corrupts the sensor byte of general reads.
@@ -247,7 +316,10 @@ fn failed_validation_blocks_all_writes() {
     };
     let mut cfg2 = cfg.clone();
     cfg2.polling_rate = PollingRate::Hz1000;
-    assert!(d.write_config(&cfg2).is_err());
+    assert!(matches!(
+        d.write_config(&cfg2),
+        Err(HalError::Protocol(m)) if !m.contains("partly updated")
+    ));
     assert!(outs(&log).iter().all(|f| f[0] == 5));
 }
 

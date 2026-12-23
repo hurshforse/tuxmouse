@@ -1,7 +1,7 @@
 //! Validation of a [`DeviceConfig`] against a [`ModelInfo`]'s limits.
 
 use crate::caps::ModelInfo;
-use crate::model::{ButtonAction, DeviceConfig, MouseButton};
+use crate::model::{ButtonAction, DeviceConfig, MouseButton, SpecialFunction};
 use std::fmt;
 
 /// One problem found in a configuration.
@@ -47,6 +47,7 @@ pub fn validate_with(
 /// A lighting effect the model does not offer (e.g. a mode the mouse's own cycle button
 /// selected) is only an error when it differs from the effect in `base`: an unrelated
 /// edit must not be blocked by it, and the driver refuses any actual switch to it.
+/// Likewise an out-of-range DPI lock is only an error on a button that differs from `base`.
 pub fn validate_against(
     cfg: &DeviceConfig,
     model: &ModelInfo,
@@ -227,6 +228,17 @@ pub fn validate_against(
                 v.push(issue(
                     format!("buttons[{i}]"),
                     format!("{name}: click/press count must be at least 1."),
+                ));
+            }
+            ButtonAction::Special(SpecialFunction::DpiLock(val))
+                if !lim.is_valid(*val) && base.and_then(|x| x.buttons.get(i)) != Some(b) =>
+            {
+                v.push(issue(
+                    format!("buttons[{i}]"),
+                    format!(
+                        "{name}: DPI lock value {val} is invalid: must be {}-{} in steps of {}.",
+                        lim.min, lim.max, lim.step
+                    ),
                 ));
             }
             _ => {}
@@ -497,6 +509,25 @@ mod tests {
             fields(validate_against(&c, &model(), true, Some(&good()))),
             ["lighting.effect"]
         );
+    }
+
+    #[test]
+    fn dpi_lock_is_checked_only_when_changed() {
+        let lock = |v| ButtonAction::Special(SpecialFunction::DpiLock(v));
+        let mut c = good();
+        c.buttons[2] = lock(800);
+        assert_eq!(validate(&c, &model()), Ok(()));
+        for bad in [0, 825, 30000] {
+            c.buttons[2] = lock(bad);
+            assert_eq!(fields(validate(&c, &model())), ["buttons[2]"]);
+            assert_eq!(
+                fields(validate_against(&c, &model(), true, Some(&good()))),
+                ["buttons[2]"]
+            );
+            // Already on the device: must not block unrelated edits.
+            let base = c.clone();
+            assert_eq!(validate_against(&c, &model(), true, Some(&base)), Ok(()));
+        }
     }
 
     #[test]

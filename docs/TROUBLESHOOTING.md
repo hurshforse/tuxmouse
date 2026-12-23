@@ -153,9 +153,12 @@ implemented yet, and the app says so.
 * `No changes: the mouse already has these settings.` means the mouse already matches.
 * `Invalid configuration:` lists every rule that failed. Fix them and try again. Nothing is written when
   validation fails.
-* `The mouse sent an unexpected reply (...). Nothing was changed unless stated otherwise.` means the
-  mouse answered in a way TuxMouse did not expect. Read the configuration again and retry. If it keeps
-  happening, report it (see below).
+* `The mouse sent an unexpected reply (...).` means the mouse answered in a way TuxMouse did not expect.
+  Read the configuration again and retry. If it keeps happening, report it (see below).
+* `...; the mouse may be partly updated, re-read it before trying again` means the unexpected reply came while
+  TuxMouse was checking a write that had already started. Some parts of the change, such as the general
+  settings or a macro, may have reached the mouse while others did not. Read the configuration with
+  `tuxmousectl dump` (or the app's pages), compare it with what you wanted, and set again anything still wrong.
 * `refusing to write unobserved bytes` means a raw button code was not read from the device first. Set
   the button to a known action instead.
 

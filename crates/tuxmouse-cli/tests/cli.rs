@@ -210,3 +210,44 @@ fn existing_subcommands_still_parse() {
         assert!(o.status.success(), "{sub} --help");
     }
 }
+
+/// Runs without `--simulate`: the device path does not exist, so an ignored
+/// variable can only fail, never reach real hardware.
+fn ctl_env(value: &str, args: &[&str]) -> Out {
+    let o = Command::new(env!("CARGO_BIN_EXE_tuxmousectl"))
+        .env("TUXMOUSE_SIMULATE", value)
+        .args(["--device", "/nonexistent"])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run tuxmousectl");
+    Out {
+        ok: o.status.success(),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+#[test]
+fn simulate_env_var() {
+    let o = ctl_env("1", &["info"]);
+    assert!(o.ok && o.stdout.contains("simulated"), "{}", o.stderr);
+    let w = ctl_env("1", &["set", "polling", "1000", "--yes"]);
+    assert!(w.ok && w.stdout.contains("simulated"), "{}", w.stderr);
+    assert!(!ctl_env("0", &["info"]).ok);
+    // Only subcommands taking an explicit (nonexistent) node: never `list` here.
+    for sub in ["descriptor", "probe"] {
+        let r = ctl_env("1", &[sub, "/nonexistent"]);
+        assert!(
+            !r.ok && r.stderr.contains("TUXMOUSE_SIMULATE"),
+            "{}",
+            r.stderr
+        );
+    }
+}
+
+#[test]
+fn lighting_help_omits_refused_effect() {
+    let o = ctl(&["set", "lighting", "--help"]);
+    assert!(o.ok && !o.stdout.contains("colorfulsteady"), "{}", o.stdout);
+}

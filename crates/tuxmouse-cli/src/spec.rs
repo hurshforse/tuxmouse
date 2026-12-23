@@ -79,7 +79,7 @@ pub fn parse_effect(s: &str, model: &ModelInfo) -> Result<LightingEffect, String
     let e = parse_effect_any(s, model)?;
     if model.effect_caps(e).is_none() {
         return Err(format!(
-            "the {} effect is not supported by {} (it renders nothing). Available: {}",
+            "the {} effect is not supported by {}. Available: {}",
             e.label(),
             model.name,
             effect_names(model)
@@ -188,7 +188,8 @@ pub const ACTION_HELP: &str = "\
 Action specs:
   left | right | middle | back | forward     mouse button
   scrollup | scrolldown                      wheel
-  key:ctrl+shift+a  key:f5  key:a+b          keyboard (modifiers: ctrl shift alt super, l/r prefix optional)
+  key:ctrl+shift+a  key:f5  key:a+b          keyboard (modifiers: ctrl shift alt super, l/r prefix optional;
+                                             keypad plus is keypadplus)
   media:volup|voldown|mute|play|stop|prev|next|player|email|calc|computer|home|search|refresh|webstop|webforward|webback|favorites
                                              (player, email, computer, favorites work on Windows only)
   dpi:up | dpi:down | dpi:cycle | dpi:lock:<dpi>
@@ -248,26 +249,41 @@ pub fn parse_key(s: &str) -> Result<u8, String> {
         "printscreen" | "prtsc" => Some(0x46),
         "caps" | "capslock" => Some(0x39),
         "menu" | "application" => Some(0x65),
+        // '+' separates keys in a combination, so the keypad operators need words.
+        "keypaddivide" | "keypadslash" => Some(0x54),
+        "keypadmultiply" | "keypadstar" => Some(0x55),
+        "keypadminus" => Some(0x56),
+        "keypadplus" => Some(0x57),
         _ => None,
     };
     if let Some(a) = alias {
         return Ok(a);
     }
-    let lower = t.to_lowercase();
     let is_mod = |u: u8| (0xE0..=0xE7).contains(&u);
-    if let Some((u, _)) = HID_KEYS
-        .iter()
-        .find(|(u, n)| !is_mod(*u) && n.to_lowercase() == lower)
-    {
+    let keys = || HID_KEYS.iter().filter(|(u, _)| !is_mod(*u));
+    // Symbols matter here ("Keypad -" is not "Keypad /"); case and spaces do not.
+    let squash = |n: &str| -> String {
+        n.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let exact = squash(t);
+    if let Some((u, _)) = keys().find(|(_, n)| squash(n) == exact) {
         return Ok(*u);
     }
     let c = compact(t);
     if !c.is_empty() {
-        if let Some((u, _)) = HID_KEYS
-            .iter()
-            .find(|(u, n)| !is_mod(*u) && compact(n) == c)
-        {
-            return Ok(*u);
+        let matches: Vec<&(u8, &str)> = keys().filter(|(_, n)| compact(n) == c).collect();
+        match matches.as_slice() {
+            [(u, _)] => return Ok(*u),
+            [] => {}
+            many => {
+                return Err(format!(
+                    "'{s}' is ambiguous (matches {})",
+                    many.iter().map(|(_, n)| *n).collect::<Vec<_>>().join(", ")
+                ));
+            }
         }
     }
     Err(format!(
@@ -330,6 +346,21 @@ pub fn parse_action(spec: &str) -> Result<ButtonAction, String> {
             .filter(|p| !p.is_empty())
             .ok_or_else(|| format!("'{head}:' needs {what}"))
     };
+    // Refuse extra fields instead of silently ignoring them.
+    let max_parts = match head.as_str() {
+        "mouse" | "key" | "media" | "light" | "lighting" | "polling" => 1,
+        "dpi" => match rest_parts.first().map(|p| compact(p)).as_deref() {
+            Some("lock" | "sniper") => 2,
+            _ => 1,
+        },
+        "macro" => 2,
+        "multiclick" | "fire" | "firekey" => 3,
+        // `raw` checks its own length; other heads take no fields.
+        _ => usize::MAX,
+    };
+    if rest_parts.len() > max_parts {
+        return Err(format!("too many ':' fields in '{spec}'"));
+    }
     match head.as_str() {
         "disable" | "disabled" | "none" | "off" if rest.is_none() => Ok(ButtonAction::Disabled),
         "scrollup" | "wheelup" if rest.is_none() => Ok(ButtonAction::ScrollUp),
@@ -339,7 +370,12 @@ pub fn parse_action(spec: &str) -> Result<ButtonAction, String> {
             let combo = need("a key combination, e.g. key:ctrl+shift+a")?;
             let mut mods = 0u8;
             let mut keys: Vec<u8> = Vec::new();
-            for tok in combo.split('+').filter(|t| !t.trim().is_empty()) {
+            if combo.split('+').any(|t| t.trim().is_empty()) {
+                return Err(format!(
+                    "empty key in '{combo}': '+' separates keys (the keypad plus key is keypadplus)"
+                ));
+            }
+            for tok in combo.split('+') {
                 if let Some(bit) = modifier_bit(tok) {
                     mods |= bit;
                 } else {
@@ -348,9 +384,6 @@ pub fn parse_action(spec: &str) -> Result<ButtonAction, String> {
             }
             if keys.len() > 2 {
                 return Err("at most two non-modifier keys are supported".into());
-            }
-            if keys.is_empty() && mods == 0 {
-                return Err("no key given".into());
             }
             Ok(tuxmouse_core::keys::key_binding(
                 Modifiers(mods),
@@ -504,8 +537,9 @@ mod tests {
         assert_eq!(p("Rainbow").unwrap(), LightingEffect::ColorfulStreaming);
         assert_eq!(p("off").unwrap(), LightingEffect::Off);
         assert!(p("disco").is_err());
-        // Effects that render nothing on this firmware are not offered.
+        // Effects the model does not offer are refused.
         let e = p("wave").unwrap_err();
+        assert!(!e.contains("renders nothing"), "{e}");
         assert!(e.contains("not supported") && !e.contains("wave,"), "{e}");
         assert!(p("tail").is_err() && p("stars").is_err());
         assert!(!effect_names(&M811).contains("wave"));
@@ -626,6 +660,82 @@ mod tests {
             "fire:left:0",
         ] {
             assert!(parse_action(bad).is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn every_key_name_parses_to_its_own_usage() {
+        for (u, name) in HID_KEYS {
+            // "menu" means the Application key (0x65) and "return" means Enter (0x28).
+            if (0xE0..=0xE7).contains(u) || matches!(u, 0x76 | 0x9E) {
+                continue;
+            }
+            assert_eq!(parse_key(name), Ok(*u), "{name}");
+        }
+        assert_eq!(parse_key("menu"), Ok(0x65));
+        assert_eq!(parse_key("return"), Ok(0x28));
+    }
+
+    #[test]
+    fn keypad_symbols() {
+        for (name, usage) in [
+            ("keypad-", 0x56),
+            ("Keypad -", 0x56),
+            ("keypad*", 0x55),
+            ("keypad/", 0x54),
+            ("keypad+", 0x57),
+            ("keypadplus", 0x57),
+            ("keypad minus", 0x56),
+            ("keypadmultiply", 0x55),
+            ("keypaddivide", 0x54),
+        ] {
+            assert_eq!(parse_key(name), Ok(usage), "{name}");
+        }
+        let e = parse_key("keypad").unwrap_err();
+        assert!(e.contains("ambiguous") && e.contains("Keypad -"), "{e}");
+    }
+
+    #[test]
+    fn empty_combo_tokens_are_errors() {
+        for bad in ["key:ctrl++", "key:+a", "key:a+", "key:keypad+", "key:+"] {
+            let e = parse_action(bad).unwrap_err();
+            assert!(e.contains("keypadplus"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn extra_fields_are_errors() {
+        for bad in [
+            "mouse:left:x",
+            "key:a:b",
+            "media:volup:x",
+            "dpi:up:x",
+            "dpi:up:",
+            "dpi:lock800:x",
+            "dpi:lock:800:x",
+            "light:toggle:x",
+            "polling:cycle:x",
+            "macro:1:held:x",
+            "multiclick:left:2:40:x",
+            "fire:left:3:20:99",
+            "firekey:a:3:20:99",
+            "raw:50:06:00:00:00",
+            "disable:x",
+            "left:x",
+        ] {
+            assert!(parse_action(bad).is_err(), "{bad:?} should fail");
+        }
+        for good in [
+            "mouse:left",
+            "dpi:lock:800",
+            "dpi:sniper:800",
+            "dpi:lock800",
+            "macro:1:held",
+            "fire:left:3:20",
+            "firekey:a:3:20",
+            "raw:50:06:00:00",
+        ] {
+            assert!(parse_action(good).is_ok(), "{good:?} should parse");
         }
     }
 }
