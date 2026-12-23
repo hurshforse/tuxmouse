@@ -226,11 +226,6 @@ pub fn hid_display(usage: u8) -> String {
     }
 }
 
-/// Whether `usage` is a valid, named keyboard usage.
-pub fn is_known_hid(usage: u8) -> bool {
-    hid_name(usage).is_some()
-}
-
 // ---------------------------------------------------------------------------
 // Modifiers
 // ---------------------------------------------------------------------------
@@ -252,24 +247,6 @@ pub fn modifier_bit_for_usage(usage: u8) -> Option<u8> {
 /// Modifier usage for a *single* modifier bit; `None` for 0 or multi-bit masks.
 pub fn modifier_usage_for_bit(bit: u8) -> Option<u8> {
     (bit.count_ones() == 1).then(|| HID_MODIFIER_FIRST + bit.trailing_zeros() as u8)
-}
-
-/// All modifier usages set in `m`, in bit order (Left Ctrl first).
-pub fn modifiers_to_usages(m: Modifiers) -> Vec<u8> {
-    (0..8)
-        .filter(|i| m.0 & (1 << i) != 0)
-        .map(|i| HID_MODIFIER_FIRST + i)
-        .collect()
-}
-
-/// Folds modifier usages into a bitmask; non-modifier usages are ignored.
-pub fn usages_to_modifiers(usages: &[u8]) -> Modifiers {
-    Modifiers(
-        usages
-            .iter()
-            .filter_map(|u| modifier_bit_for_usage(*u))
-            .fold(0, |a, b| a | b),
-    )
 }
 
 impl Modifiers {
@@ -601,14 +578,6 @@ pub fn media_linux_support(k: MediaKey) -> bool {
     media_linux_usage(k).is_some()
 }
 
-/// Inverse of [`media_usage`].
-pub fn media_from_usage(usage: u16) -> Option<MediaKey> {
-    MEDIA_KEYS
-        .iter()
-        .copied()
-        .find(|k| media_usage(*k) == usage)
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -745,8 +714,6 @@ mod tests {
         assert_eq!(modifier_usage_for_bit(0), None);
         assert_eq!(modifier_usage_for_bit(0x03), None);
         let m = Modifiers(Modifiers::LCTRL | Modifiers::RSHIFT);
-        assert_eq!(modifiers_to_usages(m), vec![0xE0, 0xE5]);
-        assert_eq!(usages_to_modifiers(&[0xE0, 0xE5, 0x04]), m);
         assert!(m.contains(Modifiers::LCTRL) && !m.contains(Modifiers::LALT));
         assert!(Modifiers::NONE.is_empty());
         assert_eq!(Modifiers::NONE.with(Modifiers::LALT), Modifiers(4));
@@ -782,15 +749,13 @@ mod tests {
     }
 
     #[test]
-    fn media_roundtrip_and_labels_unique() {
+    fn media_labels_and_codes_unique() {
         let mut labels = std::collections::HashSet::new();
         let mut codes = std::collections::HashSet::new();
         for k in MEDIA_KEYS {
-            assert_eq!(media_from_usage(media_usage(k)), Some(k));
             assert!(labels.insert(media_label(k)));
             assert!(codes.insert(media_usage(k)));
         }
-        assert_eq!(media_from_usage(0x1), None);
         assert_eq!(media_label(MediaKey::VolumeUp), "Volume up");
     }
 }

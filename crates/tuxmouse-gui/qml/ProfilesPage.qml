@@ -63,7 +63,6 @@ PageScroll {
             delegate: FormRow {
                 required property var modelData
                 text: modelData.name
-                textItem.textFormat: Text.PlainText
                 description: modelData.summary + (modelData.compatible ? "" : " · other model")
                 leading: Kirigami.Icon {
                     source: modelData.isDefault ? "starred-symbolic" : "bookmarks"
@@ -125,7 +124,7 @@ PageScroll {
         Combo {
             text: "Default profile"
             description: "Loaded automatically when the mouse connects (not written until you apply)"
-            model: ["None"].concat(page.names)
+            model: ["None"].concat(page.names.map(page.app.plain))
             selectedIndex: {
                 if (!page.prof || !page.prof.defaultProfile) return 0;
                 const i = page.names.indexOf(page.prof.defaultProfile);
@@ -157,14 +156,13 @@ PageScroll {
                 required property var modelData
                 required property int index
                 text: modelData.pattern
-                textItem.textFormat: Text.PlainText
                 description: "Profile to load"
                 leading: Kirigami.Icon { source: "preferences-desktop-apps"; implicitWidth: Kirigami.Units.iconSizes.smallMedium; implicitHeight: implicitWidth }
                 trailing: RowLayout {
                     spacing: Kirigami.Units.smallSpacing
                     QQC2.ComboBox {
                         id: ruleCombo
-                        model: page.names
+                        model: page.names.map(page.app.plain)
                         currentIndex: page.names.indexOf(modelData.profile)
                         onActivated: i => {
                             page.backend.setAppRuleProfile(index, page.names[i]);

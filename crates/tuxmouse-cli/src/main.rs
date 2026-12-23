@@ -177,7 +177,8 @@ fn main() {
         cmd => run_model_cmd(cmd, &opts, confirm),
     };
     if let Err(e) = res {
-        eprintln!("error: {e}");
+        // Messages can echo values from a profile file.
+        eprintln!("error: {}", commands::clean_lines(&e.0));
         std::process::exit(1);
     }
 }
@@ -266,8 +267,8 @@ fn list() -> Result<(), HalError> {
             n.vid,
             n.pid,
             iface,
-            n.name,
-            n.phys,
+            commands::clean(&n.name),
+            commands::clean(&n.phys),
             role
         );
         match HidrawTransport::check_access(&n.devnode) {

@@ -59,7 +59,7 @@ pub fn cmd_allowed(conn: ConnectionMode, op: u8, p1: u8, reset_authorized: bool)
 /// 4/8/9 render nothing and 6 ("Colorful Steady") does not work on the M811
 /// (both observed on hardware, see docs/re/HARDWARE_VERIFICATION.md), so they are
 /// never written, with or without `experimental`.
-pub fn lighting_mode_allowed(mode: u8, _experimental: bool) -> bool {
+pub fn lighting_mode_allowed(mode: u8) -> bool {
     matches!(mode, 0 | 1 | 2 | 3 | 5 | 7)
 }
 
@@ -116,7 +116,6 @@ pub struct M811Driver {
     psd_checked: bool,
     /// Last general block read from the device that passed validation.
     raw_general: Option<Vec<u8>>,
-    raw_matrix: Option<Vec<u8>>,
     macros: Vec<Macro>,
     /// The config the caller last saw (from `read_config`, or the last successful write).
     /// Edits are computed as deltas against this base and applied onto a fresh device
@@ -151,7 +150,6 @@ impl M811Driver {
             timing: Timing::REAL,
             psd_checked: false,
             raw_general: None,
-            raw_matrix: None,
             macros: Vec::new(),
             base: None,
         })
@@ -319,14 +317,12 @@ impl M811Driver {
         let op = matrix_op(self.conn);
         let mut data = self.read_data(op, 0)?;
         if data.len() < MATRIX_LEN {
-            self.raw_matrix = None;
             return Err(HalError::Protocol(format!(
                 "matrix reply too short: {}",
                 data.len()
             )));
         }
         data.truncate(MATRIX_LEN);
-        self.raw_matrix = Some(data.clone());
         Ok(data)
     }
 
@@ -335,11 +331,13 @@ impl M811Driver {
         macros::decode_macro(&format!("Macro {idx}"), &data)
     }
 
-    fn read_macros(&mut self) -> Vec<Macro> {
+    /// Unreadable slots read as empty; only a disconnect is an error.
+    fn read_macros(&mut self) -> Result<Vec<Macro>, HalError> {
         let mut out = Vec::new();
         for idx in 1..=MAX_MACROS as u8 {
             match self.read_macro(idx) {
                 Ok(m) => out.push(m),
+                Err(HalError::Disconnected) => return Err(HalError::Disconnected),
                 Err(e) => {
                     log::warn!("macro {idx} unreadable ({e}); treating as empty");
                     out.push(Macro {
@@ -352,7 +350,7 @@ impl M811Driver {
         while out.last().is_some_and(|m| m.events.is_empty()) {
             out.pop();
         }
-        out
+        Ok(out)
     }
 
     fn ensure_psd(&mut self) -> Result<(), HalError> {
@@ -369,6 +367,21 @@ impl M811Driver {
         }
         self.psd_checked = true;
         Ok(())
+    }
+
+    /// Identity string for the status. Once the expected identity has been seen it is not
+    /// asked for again; any other reply is never cached.
+    fn firmware_id(&mut self) -> Result<String, HalError> {
+        let mut id = PSD;
+        if !self.psd_checked {
+            id.copy_from_slice(&self.read_cmd(OP_PSD, 0)?[2..6]);
+            self.psd_checked = id == PSD;
+        }
+        Ok(if id.iter().all(|b| b.is_ascii_graphic()) {
+            String::from_utf8_lossy(&id).into_owned()
+        } else {
+            id.iter().map(|b| format!("{b:02x}")).collect()
+        })
     }
 
     fn assemble(
@@ -410,7 +423,7 @@ impl MouseDriver for M811Driver {
         let general = self.read_general_raw()?;
         let matrix = self.read_matrix_raw()?;
         let macros = if self.experimental {
-            self.read_macros()
+            self.read_macros()?
         } else {
             Vec::new()
         };
@@ -443,11 +456,11 @@ impl MouseDriver for M811Driver {
         let cur_matrix = self.read_matrix_raw()?;
         // Only fields the caller changed relative to the config it was editing are applied;
         // everything else keeps the fresh device value.
+        let fresh_buttons = codec::decode_matrix(&cur_matrix)?;
         let (rate, dpi, lighting, mut buttons) = {
             let (fr, fd, fl) = codec::decode_general(&cur_general)?;
-            let fb = codec::decode_matrix(&cur_matrix)?;
             match self.base.as_ref() {
-                Some(b) => merge_onto_fresh(b, cfg, (fr, fd, fl, fb)),
+                Some(b) => merge_onto_fresh(b, cfg, (fr, fd, fl, fresh_buttons.clone())),
                 None => (
                     cfg.polling_rate,
                     cfg.dpi.clone(),
@@ -457,15 +470,15 @@ impl MouseDriver for M811Driver {
             }
         };
         // Slots that are not buttons always keep what the mouse holds.
-        M811.keep_fixed_buttons(&mut buttons, &codec::decode_matrix(&cur_matrix)?);
+        M811.keep_fixed_buttons(&mut buttons, &fresh_buttons);
         // Encode everything before sending anything.
         let new_general = codec::encode_general(&cur_general, rate, &dpi, &lighting)?;
         // Mode bytes 0,1,2,3,5,7 are hardware-verified; 4/8/9 render nothing and 6 draws
         // nothing, so the codec refuses all four.
         let (cur_mode, new_mode) = (cur_general[codec::OFF_MODE], new_general[codec::OFF_MODE]);
-        if new_mode != cur_mode && !lighting_mode_allowed(new_mode, self.experimental) {
+        if new_mode != cur_mode && !lighting_mode_allowed(new_mode) {
             return Err(HalError::Unsupported(format!(
-                "lighting effect {} (mode byte {new_mode}) is experimental; enable the experimental option",
+                "lighting effect {} (mode byte {new_mode}) does not work on this mouse and is never written",
                 lighting.effect.label()
             )));
         }
@@ -500,8 +513,18 @@ impl MouseDriver for M811Driver {
                         ))
                     })?;
                     let seen_empty = self.macros.get(i).is_none_or(|c| c.events.is_empty());
+                    // The wire format is lossy, so also compare what both would encode to.
                     let same = match self.macros.get(i) {
-                        Some(c) => c.events == fresh.events,
+                        Some(c) => {
+                            c.events == fresh.events
+                                || matches!(
+                                    (
+                                        macros::encode_macro(idx, c),
+                                        macros::encode_macro(idx, &fresh),
+                                    ),
+                                    (Ok(a), Ok(b)) if a == b
+                                )
+                        }
                         None => fresh.events.is_empty(),
                     };
                     if !same && !(seen_empty && fresh.events.is_empty()) {
@@ -514,7 +537,10 @@ impl MouseDriver for M811Driver {
             }
         }
 
+        // `base` is dropped before each send: after a partial failure it no longer describes
+        // the device, so the next Apply must write the whole config.
         if !codec::general_equivalent(&new_general, &cur_general) {
+            self.base = None;
             self.send_data(general_op(self.conn), &new_general)?;
             std::thread::sleep(self.timing.write_settle);
             let back = self.read_general_raw().map_err(after_write)?;
@@ -526,6 +552,7 @@ impl MouseDriver for M811Driver {
             }
         }
         for (idx, rec) in macro_writes {
+            self.base = None;
             self.send_data(OP_MACRO_WRITE, &rec)?;
             std::thread::sleep(self.timing.write_settle);
             let back = self.read_data(OP_MACRO_READ, idx).map_err(after_write)?;
@@ -542,6 +569,7 @@ impl MouseDriver for M811Driver {
             }
         }
         if new_matrix[..MATRIX_LEN] != cur_matrix[..MATRIX_LEN] {
+            self.base = None;
             self.send_data(matrix_op(self.conn), &new_matrix)?;
             std::thread::sleep(self.timing.write_settle);
             let back = self.read_matrix_raw().map_err(after_write)?;
@@ -574,12 +602,7 @@ impl MouseDriver for M811Driver {
     }
 
     fn read_status(&mut self) -> Result<DeviceStatus, HalError> {
-        let psd = self.read_cmd(OP_PSD, 0)?;
-        let firmware_id = Some(if psd[2..6].iter().all(|b| b.is_ascii_graphic()) {
-            String::from_utf8_lossy(&psd[2..6]).into_owned()
-        } else {
-            psd[2..6].iter().map(|b| format!("{b:02x}")).collect()
-        });
+        let firmware_id = Some(self.firmware_id()?);
         let online = if self.conn == ConnectionMode::Wired {
             true
         } else {
@@ -611,7 +634,6 @@ impl MouseDriver for M811Driver {
         self.send_cmd_gated(OP_RESET, 1, true)?;
         std::thread::sleep(self.timing.reset_settle);
         self.raw_general = None;
-        self.raw_matrix = None;
         self.macros.clear();
         self.base = None;
         Ok(())

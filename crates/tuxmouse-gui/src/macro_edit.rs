@@ -88,7 +88,9 @@ pub fn check_macros(macros: &[Macro], device: &[Macro], writable: bool) -> Resul
         let mut run: Option<(usize, u32)> = None;
         for (i, ev) in m.events.iter().chain([&MacroEvent::KeyUp(0)]).enumerate() {
             match (ev, run) {
-                (MacroEvent::Delay(d), Some((start, sum))) => run = Some((start, sum + d)),
+                (MacroEvent::Delay(d), Some((start, sum))) => {
+                    run = Some((start, sum.saturating_add(*d)))
+                }
                 (MacroEvent::Delay(d), None) => run = Some((i, *d)),
                 (_, Some((start, sum))) => {
                     if sum > MAX_DELAY_MS {
@@ -307,6 +309,17 @@ mod tests {
             Ok(())
         );
         assert_eq!(check_macros(&[], &[], false), Ok(()));
+    }
+
+    #[test]
+    fn check_macros_survives_huge_imported_delays() {
+        use MacroEvent::*;
+        let huge = mac(vec![KeyDown(4), Delay(u32::MAX), Delay(1), KeyUp(4)]);
+        assert!(
+            check_macros(&[huge], &[], true)
+                .unwrap_err()
+                .contains("events 2–3")
+        );
     }
 
     #[test]

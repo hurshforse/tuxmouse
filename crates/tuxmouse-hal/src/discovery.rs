@@ -59,8 +59,8 @@ pub(crate) fn parse_hid_id(s: &str) -> Option<(u16, u16)> {
 }
 
 /// Build node info from a udev hidraw device. Returns `None` if it lacks the
-/// expected hid parent / properties.
-pub(crate) fn node_from_device(dev: &udev::Device) -> Option<HidNodeInfo> {
+/// expected hid parent / properties or does not match `filter`.
+pub(crate) fn node_from_device(dev: &udev::Device, filter: &[SupportedId]) -> Option<HidNodeInfo> {
     let devnode = dev.devnode()?.to_owned();
     let hid = dev.parent_with_subsystem("hid").ok().flatten()?;
     let prop = |k: &str| {
@@ -69,6 +69,10 @@ pub(crate) fn node_from_device(dev: &udev::Device) -> Option<HidNodeInfo> {
             .map(str::to_owned)
     };
     let (vid, pid) = parse_hid_id(&prop("HID_ID")?)?;
+    // Checked first so other devices' report descriptors are never read.
+    if !matches_filter(vid, pid, filter) {
+        return None;
+    }
     let interface = hid
         .parent_with_subsystem_devtype("usb", "usb_interface")
         .ok()
@@ -98,14 +102,13 @@ pub fn discover(filter: &[SupportedId]) -> Result<Vec<HidNodeInfo>, HalError> {
     e.match_subsystem("hidraw")?;
     let mut out: Vec<HidNodeInfo> = e
         .scan_devices()?
-        .filter_map(|d| node_from_device(&d))
-        .filter(|n| matches_filter(n.vid, n.pid, filter))
+        .filter_map(|d| node_from_device(&d, filter))
         .collect();
     out.sort_by(|a, b| a.devnode.cmp(&b.devnode));
     Ok(out)
 }
 
-pub(crate) fn matches_filter(vid: u16, pid: u16, filter: &[SupportedId]) -> bool {
+fn matches_filter(vid: u16, pid: u16, filter: &[SupportedId]) -> bool {
     filter.iter().any(|f| f.vid == vid && f.pid == pid)
 }
 

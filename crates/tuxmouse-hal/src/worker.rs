@@ -124,6 +124,8 @@ struct Dev {
     driver: Box<dyn MouseDriver>,
     devnode: PathBuf,
     offline: bool,
+    /// The last refresh failed to read the config: `poll_status` retries the whole refresh.
+    config_failed: bool,
 }
 
 struct Worker {
@@ -155,7 +157,14 @@ fn open_transport(node: &HidNodeInfo) -> Result<Box<dyn Transport>, HalError> {
     let mut attempt = 0;
     loop {
         match HidrawTransport::open(&node.devnode) {
-            Ok(t) => return Ok(Box::new(t)),
+            Ok(t) => {
+                // hidrawN can be reused by another device between discovery and open.
+                let (_, vid, pid) = t.raw_info()?;
+                if (vid, pid) != (node.vid, node.pid) {
+                    return Err(HalError::NotFound);
+                }
+                return Ok(Box::new(t));
+            }
             // The udev ACL may land a moment after the node appears.
             Err(HalError::PermissionDenied { .. }) if attempt < 2 => {
                 attempt += 1;
@@ -210,9 +219,10 @@ impl Worker {
             driver,
             devnode,
             offline: false,
+            config_failed: false,
         });
         self.emit(ev);
-        self.refresh();
+        self.refresh(false);
     }
 
     fn connect_node(&mut self, node: &HidNodeInfo) {
@@ -263,13 +273,14 @@ impl Worker {
         }
     }
 
-    /// Re-read status + config (with Busy bracket).
-    fn refresh(&mut self) {
+    /// Re-read status + config (with Busy bracket). A failure is reported the first time
+    /// only, unless `user_asked`.
+    fn refresh(&mut self, user_asked: bool) {
         if self.dev.is_none() {
             return;
         }
         self.emit(Event::Busy(true));
-        self.refresh_inner();
+        self.refresh_inner(user_asked);
         self.emit(Event::Busy(false));
         self.flush_stage_event();
     }
@@ -283,10 +294,10 @@ impl Worker {
         }
     }
 
-    fn refresh_inner(&mut self) {
+    fn refresh_inner(&mut self, user_asked: bool) {
         let status = match self.call(|d| d.read_status()) {
             Some(Ok(s)) => s,
-            Some(Err(e)) => return self.fail(e),
+            Some(Err(e)) => return self.refresh_failed(e, user_asked),
             None => return,
         };
         if !status.online {
@@ -303,21 +314,49 @@ impl Worker {
         match self.call(|d| d.read_config()) {
             Some(Ok(cfg)) => {
                 let cur = cfg.dpi.current;
+                self.config_read();
                 self.emit(Event::Config(Box::new(cfg)));
                 self.emit(Event::Status(status));
                 self.last_stage = Some(cur);
                 self.pending_stage_event = true;
             }
-            Some(Err(e)) => self.fail(e),
+            Some(Err(e)) => {
+                self.refresh_failed(e, user_asked);
+                // Polls retry the refresh from here on, so keep the status coming.
+                if self.dev.is_some() {
+                    self.emit(Event::Status(status));
+                }
+            }
             None => {}
+        }
+    }
+
+    fn refresh_failed(&mut self, e: HalError, user_asked: bool) {
+        if matches!(e, HalError::Disconnected) {
+            return self.drop_device();
+        }
+        let repeat = self
+            .dev
+            .as_mut()
+            .is_some_and(|d| std::mem::replace(&mut d.config_failed, true));
+        if repeat && !user_asked {
+            log::debug!("refresh still failing: {e}");
+        } else {
+            self.emit(Event::Error(friendly_error(&e)));
+        }
+    }
+
+    fn config_read(&mut self) {
+        if let Some(d) = self.dev.as_mut() {
+            d.config_failed = false;
         }
     }
 
     fn poll_status(&mut self) {
         let Some(dev) = self.dev.as_ref() else { return };
-        if dev.offline {
-            // Mouse was asleep: retry the full refresh now.
-            return self.refresh();
+        if dev.offline || dev.config_failed {
+            // Mouse was asleep or the config is still unread: retry the full refresh now.
+            return self.refresh(false);
         }
         match self.call(|d| d.read_status()) {
             Some(Ok(st)) => {
@@ -394,12 +433,14 @@ impl Worker {
         match res {
             Some(Ok(cfg)) => {
                 let cur = cfg.dpi.current;
+                self.config_read();
                 self.emit(Event::Config(Box::new(cfg)));
                 self.last_stage = Some(cur);
                 self.pending_stage_event = true;
                 self.emit(Event::Applied);
             }
-            Some(Err(e)) => self.fail(e),
+            // The reset may have landed: polls re-read until the config is known.
+            Some(Err(e)) => self.refresh_failed(e, true),
             None => {}
         }
         self.emit(Event::Busy(false));
@@ -411,7 +452,7 @@ impl Worker {
         match cmd {
             Command::Refresh => {
                 if self.dev.is_some() {
-                    self.refresh();
+                    self.refresh(true);
                 } else if !self.simulated {
                     self.connect_existing(true);
                 }
@@ -452,7 +493,7 @@ fn run(
     match sim {
         Some(sim) => {
             let pid = sim.pid();
-            let t: Box<dyn Transport> = Box::new(MockTransport::new(Box::new(sim)));
+            let t: Box<dyn Transport> = Box::new(MockTransport::unrecorded(Box::new(sim)));
             match w.build_driver(0x258A, pid, t) {
                 Ok(d) => w.attach(d, PathBuf::from("simulated")),
                 Err(e) => w.emit(Event::Error(friendly_error(&e))),
@@ -576,6 +617,8 @@ mod udev_hint_tests {
 mod reconnect_tests {
     use super::*;
     use crate::transport::mock::DeviceSim;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Enumerates fine, but every transfer says the device is gone.
     struct Gone;
@@ -627,6 +670,108 @@ mod reconnect_tests {
         assert_eq!(count(|e| matches!(e, Event::Disconnected)), 2);
         assert_eq!(count(|e| matches!(e, Event::Busy(true))), 2);
         assert_eq!(count(|e| matches!(e, Event::Busy(false))), 2);
+    }
+
+    /// Which read the faulty simulator breaks while its flag is set.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fault {
+        /// Corrupts the sensor byte of general reads.
+        Config,
+        /// Fails the online query.
+        Status,
+    }
+
+    struct Faulty(SimulatedM811, Fault, Arc<AtomicBool>);
+    impl DeviceSim for Faulty {
+        fn on_set_feature(&mut self, d: &[u8]) -> Result<(), HalError> {
+            if self.1 == Fault::Status && self.2.load(Ordering::SeqCst) && d[..2] == [5, 0x80] {
+                return Err(HalError::Protocol("status fault".into()));
+            }
+            self.0.on_set_feature(d)
+        }
+        fn on_get_feature(&mut self, buf: &mut [u8]) -> Result<usize, HalError> {
+            let n = self.0.on_get_feature(buf)?;
+            if self.1 == Fault::Config
+                && self.2.load(Ordering::SeqCst)
+                && buf[0] == 8
+                && buf[1] == 0x21
+            {
+                buf[9] = 0x01;
+            }
+            Ok(n)
+        }
+        fn next_input(&mut self, buf: &mut [u8]) -> Option<usize> {
+            self.0.next_input(buf)
+        }
+    }
+
+    #[test]
+    fn a_failed_refresh_is_retried_by_polls_and_reported_once() {
+        for fault in [Fault::Config, Fault::Status] {
+            let (events, rx) = async_channel::unbounded();
+            let mut w = Worker {
+                events,
+                opts: WorkerOptions::default(),
+                simulated: true,
+                dev: None,
+                last_stage: None,
+                pending_stage_event: false,
+                reconnect: false,
+                gone: false,
+            };
+            let bad = Arc::new(AtomicBool::new(true));
+            let sim = Faulty(SimulatedM811::dongle(), fault, bad.clone());
+            let t = Box::new(MockTransport::new(Box::new(sim)));
+            let driver = w.build_driver(0x258A, 0x002F, t).expect("known pid");
+            // (errors, configs) since the last call.
+            let seen = || {
+                let ev: Vec<Event> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+                let errors = ev.iter().filter(|e| matches!(e, Event::Error(_))).count();
+                let configs = ev.iter().filter(|e| matches!(e, Event::Config(_))).count();
+                (errors, configs)
+            };
+            w.attach(driver, PathBuf::from("faulty"));
+            assert_eq!(seen(), (1, 0));
+            w.poll_status();
+            assert_eq!(seen(), (0, 0));
+            w.handle_command(Command::Refresh);
+            assert_eq!(seen(), (1, 0));
+            bad.store(false, Ordering::SeqCst);
+            w.poll_status();
+            assert_eq!(seen(), (0, 1));
+            w.poll_status();
+            assert_eq!(seen(), (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_failed_read_after_a_factory_reset_is_retried_by_polls() {
+        let (events, rx) = async_channel::unbounded();
+        let mut w = Worker {
+            events,
+            opts: WorkerOptions::default(),
+            simulated: true,
+            dev: None,
+            last_stage: None,
+            pending_stage_event: false,
+            reconnect: false,
+            gone: false,
+        };
+        let bad = Arc::new(AtomicBool::new(false));
+        let sim = Faulty(SimulatedM811::dongle(), Fault::Config, bad.clone());
+        let t = Box::new(MockTransport::new(Box::new(sim)));
+        let driver = w.build_driver(0x258A, 0x002F, t).expect("known pid");
+        w.attach(driver, PathBuf::from("faulty"));
+        bad.store(true, Ordering::SeqCst);
+        while rx.try_recv().is_ok() {}
+        w.factory_reset();
+        let ev: Vec<Event> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(ev.iter().any(|e| matches!(e, Event::Error(_))));
+        assert!(!ev.iter().any(|e| matches!(e, Event::Config(_))));
+        bad.store(false, Ordering::SeqCst);
+        w.poll_status();
+        let ev: Vec<Event> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(ev.iter().any(|e| matches!(e, Event::Config(_))));
     }
 
     #[test]

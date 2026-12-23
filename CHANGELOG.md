@@ -26,6 +26,11 @@ All notable changes to TuxMouse are recorded here. The format follows
   what the mouse accepts.
 * The mouse's underside power switch (Off / On / Eco) is no longer listed as a button. Its code is kept on every
   write, and profiles and the CLI cannot change it. The other buttons keep their numbers.
+* Profile and settings files larger than 4 MiB are refused.
+* Without an absolute HOME or XDG_CONFIG_HOME, nothing is saved; the shared /tmp/tuxmouse-config folder is
+  no longer used.
+* Deleting a profile in the app also removes the application rules that point to it.
+* `tuxmousectl set lighting --color` with an empty value is an error instead of being ignored.
 
 ### Removed
 
@@ -59,6 +64,19 @@ All notable changes to TuxMouse are recorded here. The format follows
   that run a macro the file does not contain.
 * Start on login works when it is turned on after a package upgrade, while the app is running.
 * The mouse drawing shows the shading on its buttons and thumb rest, which a script error had hidden.
+* Deleting, renaming or loading a profile by name no longer acts on a file that holds a different profile, and
+  deleting leaves corrupt files in place.
+* If reading the mouse's settings fails, also right after a factory reset, the app tries again by itself.
+* After a write that only partly succeeded, setting a value back is written to the mouse instead of being skipped.
+* Turning experimental features on or off with no mouse connected takes effect when one is plugged in.
+* A macro with a pause of 256 ms (or other values the mouse rounds) can be edited again without re-reading
+  the mouse.
+* Saving settings keeps a symlinked settings.json as a link.
+
+### Security
+
+* Control characters in profile, macro and device names are not sent to the terminal by tuxmousectl, and the app
+  shows markup in names as plain text.
 
 ## [0.1.0] - 2026-12-20
 

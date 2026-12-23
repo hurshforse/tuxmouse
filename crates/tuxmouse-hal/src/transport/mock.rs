@@ -27,10 +27,11 @@ pub trait DeviceSim {
 /// Shared traffic log.
 pub type TrafficLog = Arc<Mutex<Vec<(Direction, Vec<u8>)>>>;
 
-/// Transport that delegates to a [`DeviceSim`] and records all traffic.
+/// Transport that delegates to a [`DeviceSim`] and (by default) records all traffic.
 pub struct MockTransport {
     sim: Box<dyn DeviceSim + Send>,
     log: TrafficLog,
+    recording: bool,
 }
 
 impl MockTransport {
@@ -38,6 +39,16 @@ impl MockTransport {
         Self {
             sim,
             log: Arc::default(),
+            recording: true,
+        }
+    }
+
+    /// Like [`Self::new`] but keeps no traffic log, which would grow without bound in a
+    /// long-running simulator.
+    pub(crate) fn unrecorded(sim: Box<dyn DeviceSim + Send>) -> Self {
+        Self {
+            recording: false,
+            ..Self::new(sim)
         }
     }
 
@@ -52,7 +63,9 @@ impl MockTransport {
     }
 
     fn record(&self, dir: Direction, data: &[u8]) {
-        self.log.lock().unwrap().push((dir, data.to_vec()));
+        if self.recording {
+            self.log.lock().unwrap().push((dir, data.to_vec()));
+        }
     }
 }
 

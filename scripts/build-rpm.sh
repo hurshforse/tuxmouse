@@ -21,11 +21,12 @@ TOP="$(mktemp -d "${TMPDIR:-/tmp}/tuxmouse-rpm.XXXXXX")"
 mkdir -p "$TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS,stage}
 echo "rpmbuild topdir: $TOP"
 
-# Source tarball from the working tree (no .git, no target/).
+# Source tarball from the working tree (no .git, no target/, no vendor RE files:
+# those are not redistributable).
 STAGE="$TOP/stage/$NAME-$VERSION"
 mkdir -p "$STAGE"
 ( cd "$ROOT" && tar --exclude=./target --exclude=./.git --exclude=./dist \
-    --exclude='*.whl' --exclude=./vendor -cf - . ) | tar -xf - -C "$STAGE"
+    --exclude='*.whl' --exclude=./vendor --exclude='./docs/re/vendor-*' -cf - . ) | tar -xf - -C "$STAGE"
 
 if [ "$VENDOR" = 1 ]; then
     echo "Vendoring crates (cargo vendor)"

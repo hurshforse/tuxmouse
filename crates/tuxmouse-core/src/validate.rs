@@ -85,7 +85,7 @@ pub fn validate_against(
             "dpi.current",
             format!(
                 "Current DPI stage {} does not exist (only {n} stage(s) configured).",
-                cfg.dpi.current + 1
+                cfg.dpi.current.saturating_add(1)
             ),
         ));
     }
@@ -472,6 +472,8 @@ mod tests {
         c.dpi.stages = vec![c.dpi.stages[0]; 5];
         assert!(validate(&c, &model()).is_ok());
         c.dpi.current = 5;
+        assert_eq!(fields(validate(&c, &model())), ["dpi.current"]);
+        c.dpi.current = usize::MAX;
         assert_eq!(fields(validate(&c, &model())), ["dpi.current"]);
     }
 

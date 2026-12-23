@@ -235,7 +235,7 @@ Item {
                     visible: hotspot.isHover
                     delay: Kirigami.Units.toolTipDelay
                     text: view.buttonName(hotspot.modelData.slot)
-                          + "\n" + view.describe(hotspot.modelData.slot)
+                          + "\n" + view.describe(hotspot.modelData.slot).replace(/</g, "<\u200b")
                     x: (hotspot.modelData.cx + 4)
                     y: (hotspot.modelData.cy + 4)
                 }
