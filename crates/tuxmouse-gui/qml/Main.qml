@@ -64,11 +64,12 @@ Kirigami.ApplicationWindow {
         onTriggered: backend.pollStage()
     }
     // Battery / link status, also while hidden in the tray (the icon shows
-    // the battery): every 15 s while shown, 20 s while hidden.
+    // the battery): every 5 s while hidden, 3.75 s while shown, and 2.5 s
+    // while shown with the mouse asleep. Polling does not keep the mouse awake.
     // Also runs while the mouse is asleep: the worker re-reads everything as
     // soon as a status poll finds it online again.
     Timer {
-        interval: !root.windowShown ? 20000 : backend.link === "offline" ? 2500 : 15000
+        interval: !root.windowShown ? 5000 : backend.link === "offline" ? 2500 : 3750
         repeat: true
         running: backend.modelName.length > 0
         onTriggered: backend.pollStatus()

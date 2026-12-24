@@ -459,7 +459,10 @@ impl Controller {
                 self.changes.stage = true;
             }
             Event::Offline => {
-                self.log("mouse offline (receiver present)");
+                // Repeated by every poll while the mouse sleeps: log the change only.
+                if self.s.link != Link::Offline {
+                    self.log("mouse offline (receiver present)");
+                }
                 self.clear_pending();
                 self.s.link = Link::Offline;
                 self.changes.device = true;
@@ -787,6 +790,23 @@ mod tests {
         assert_eq!(c.s.device.as_ref(), Some(&sent));
         assert!(!c.s.dirty());
         assert_eq!(c.take_toasts(), vec!["Settings saved to the mouse"]);
+    }
+
+    #[test]
+    fn repeated_offline_polls_are_logged_once_per_sleep() {
+        let mut c = ctl();
+        connected(&mut c);
+        let count = |c: &Controller| c.s.log.iter().filter(|l| l.contains("offline")).count();
+        for _ in 0..3 {
+            c.handle_event(Event::Offline);
+            c.handle_event(Event::Status(DeviceStatus::default()));
+        }
+        assert_eq!(c.s.link, Link::Offline);
+        assert_eq!(count(&c), 1);
+        c.handle_event(Event::Status(fake::fake_status()));
+        assert_eq!(c.s.link, Link::Connected);
+        c.handle_event(Event::Offline);
+        assert_eq!(count(&c), 2);
     }
 
     #[test]

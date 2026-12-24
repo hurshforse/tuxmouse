@@ -15,6 +15,9 @@ All notable changes to TuxMouse are recorded here. The format follows
 
 ### Changed
 
+* The tray icon follows the mouse's battery, sleep and wake state four times faster: it is checked every 5 seconds
+  while the window is hidden and every 3.75 seconds while it is shown.
+* The log notes once that the mouse went offline instead of repeating it on every check.
 * With `TUXMOUSE_SIMULATE=1` set, `tuxmousectl list`, `descriptor` and `probe` refuse to run, as they do with
   `--simulate`.
 * The message for an unexpected reply from the mouse no longer claims that nothing was changed.
