@@ -1,6 +1,6 @@
 Name:           tuxmouse
 Version:        0.1.0
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        Linux configuration tool for the Redragon M811 RGB Pro mouse
 
 License:        GPL-3.0-or-later
@@ -93,6 +93,9 @@ udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || :
 %{_datadir}/icons/hicolor/*/apps/io.github.tuxmouse.TuxMouse*
 
 %changelog
+* Thu Dec 24 2026 TuxMouse contributors <noreply@example.invalid> - 0.1.0-5
+- Check tray battery and sleep status every 5 seconds
+
 * Wed Dec 23 2026 TuxMouse contributors <noreply@example.invalid> - 0.1.0-4
 - Custom colours for Steady and Breathing lighting
 - Stop listing the underside Off/On/Eco switch as a button
